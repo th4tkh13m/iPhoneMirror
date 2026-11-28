@@ -31,7 +31,9 @@ struct LinuxPreviewSurface {
     std::uint32_t width;
     std::uint32_t height;
     std::uint32_t vk_format;
-    std::uint32_t reserved;
+    // VkImageUsageFlags of the exported image: an importer has to create its
+    // image with identical parameters.
+    std::uint32_t vk_usage;
     std::uint64_t allocation_size;
     std::uint64_t allocation_offset;
 };
@@ -73,3 +75,12 @@ IM_API std::int32_t IM_CALL im_linux_preview_present_nv12(
 // report), and CaptureBackendUnavailable when there is no preview or the render
 // failed.
 IM_API std::int32_t IM_CALL im_linux_preview_present_latest();
+
+// Describes the capture session's newest decoded frame without touching it.
+// `frame_id` changes whenever a new frame is published, so a host can render
+// only when there is something new. Returns DeviceNotFound when there is none.
+IM_API std::int32_t IM_CALL im_linux_preview_latest_frame(std::uint32_t* width,
+    std::uint32_t* height, std::int64_t* frame_id);
+
+// 1 when the last successful present sampled the decoder surface directly.
+IM_API std::int32_t IM_CALL im_linux_preview_zero_copy();

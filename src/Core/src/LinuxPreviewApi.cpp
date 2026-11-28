@@ -32,6 +32,12 @@ void set_error(std::string message) {
     iPhoneMirror::logging::write(std::format("linux_preview {}", preview_error));
 }
 
+// A picture decoded outside Core takes the capture session's place.
+std::shared_ptr<const iPhoneMirror::media::DecodedFrame> current_frame() {
+    if (auto frame = iPhoneMirror::linux_bridge::external_frame()) return frame;
+    return iPhoneMirror::linux_bridge::latest_render_frame();
+}
+
 } // namespace
 
 std::uint32_t IM_CALL im_linux_preview_abi_size() {
@@ -78,7 +84,7 @@ std::int32_t IM_CALL im_linux_preview_describe(
         .width = exported.width,
         .height = exported.height,
         .vk_format = exported.vk_format,
-        .reserved = 0,
+        .vk_usage = exported.vk_usage,
         .allocation_size = exported.allocation_size,
         .allocation_offset = exported.allocation_offset,
     };
@@ -127,7 +133,7 @@ std::int32_t IM_CALL im_linux_preview_present_nv12(const std::uint8_t* data,
 }
 
 std::int32_t IM_CALL im_linux_preview_present_latest() {
-    const auto frame = iPhoneMirror::linux_bridge::latest_render_frame();
+    const auto frame = current_frame();
     if (!frame) {
         // Not an error: the handshake and the first keyframe both take time, and
         // a caller polling on a timer would otherwise log a failure per tick.
@@ -148,4 +154,23 @@ std::int32_t IM_CALL im_linux_preview_present_latest() {
     }
     preview_error.clear();
     return static_cast<std::int32_t>(iPhoneMirror::Result::Ok);
+}
+
+std::int32_t IM_CALL im_linux_preview_latest_frame(std::uint32_t* width,
+    std::uint32_t* height, std::int64_t* frame_id) {
+    if (width == nullptr || height == nullptr || frame_id == nullptr)
+        return static_cast<std::int32_t>(iPhoneMirror::Result::InvalidArgument);
+    const auto frame = current_frame();
+    if (!frame)
+        return static_cast<std::int32_t>(iPhoneMirror::Result::DeviceNotFound);
+    *width = frame->width;
+    *height = frame->height;
+    *frame_id = static_cast<std::int64_t>(
+        frame->received_at.time_since_epoch().count()) ^ frame->timestamp_100ns;
+    return static_cast<std::int32_t>(iPhoneMirror::Result::Ok);
+}
+
+std::int32_t IM_CALL im_linux_preview_zero_copy() {
+    std::scoped_lock lock(preview_mutex);
+    return renderer && renderer->zero_copy() ? 1 : 0;
 }

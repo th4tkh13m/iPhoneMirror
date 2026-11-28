@@ -56,11 +56,15 @@ else()
         src/Media/LinuxFFmpegVideoDecoder.cpp
         src/Media/LinuxMediaBackends.cpp
         src/Media/LinuxPlaceboRenderer.cpp
-        src/Media/LinuxSharedGpuFrame.cpp)
+        src/Media/LinuxSharedGpuFrame.cpp
+        src/Media/LinuxVulkanDevice.cpp
+        src/Media/PlaceboAvGlue.c)
+    enable_language(C)
     set(IPHONEMIRROR_CORE_SOURCES
         ${IPHONEMIRROR_CORE_PORTABLE_SOURCES}
         ${IPHONEMIRROR_CORE_LINUX_SOURCES}
         src/LinuxCoreApi.cpp
+        src/LinuxExternalMedia.cpp
         src/LinuxPreviewApi.cpp)
 endif()
 
@@ -298,6 +302,7 @@ if(IPHONEMIRROR_BUILD_TESTS)
             src/Media/H264.cpp
             src/Media/LinuxFFmpegVideoDecoder.cpp
             src/Media/LinuxSharedGpuFrame.cpp
+            src/Media/LinuxVulkanDevice.cpp
             src/Media/VideoFrameCopy.cpp
             src/Protocol/QuickTimePacket.cpp)
         target_include_directories(iPhoneMirror.Linux.DecodeProbe PRIVATE
@@ -305,7 +310,8 @@ if(IPHONEMIRROR_BUILD_TESTS)
         target_link_libraries(iPhoneMirror.Linux.DecodeProbe PRIVATE
             iPhoneMirror.CompileOptions
             PkgConfig::IPHONEMIRROR_FFMPEG
-            PkgConfig::IPHONEMIRROR_FFMPEG_FORMAT)
+            PkgConfig::IPHONEMIRROR_FFMPEG_FORMAT
+            PkgConfig::IPHONEMIRROR_PLACEBO)
 
         # WP6 acceptance tool: exercises the preview C ABI the Avalonia shell
         # will call, through the exported entry points rather than the C++ seam.
@@ -325,12 +331,35 @@ if(IPHONEMIRROR_BUILD_TESTS)
             src/Media/CoreMedia.cpp
             src/Media/LinuxPlaceboRenderer.cpp
             src/Media/LinuxSharedGpuFrame.cpp
+            src/Media/LinuxVulkanDevice.cpp
+            src/Media/PlaceboAvGlue.c
             src/Media/VideoFrameCopy.cpp
             src/Protocol/QuickTimePacket.cpp)
         target_include_directories(iPhoneMirror.Linux.RenderProbe PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_link_libraries(iPhoneMirror.Linux.RenderProbe PRIVATE
             iPhoneMirror.CompileOptions
+            PkgConfig::IPHONEMIRROR_FFMPEG
+            PkgConfig::IPHONEMIRROR_PLACEBO)
+
+        # Device-free check of the whole decode-to-render path on one file.
+        add_executable(iPhoneMirror.Linux.PipelineProbe
+            tools/LinuxPipelineProbe.cpp
+            src/Media/CoreMedia.cpp
+            src/Media/H264.cpp
+            src/Media/LinuxFFmpegVideoDecoder.cpp
+            src/Media/LinuxPlaceboRenderer.cpp
+            src/Media/LinuxSharedGpuFrame.cpp
+            src/Media/LinuxVulkanDevice.cpp
+            src/Media/PlaceboAvGlue.c
+            src/Media/VideoFrameCopy.cpp
+            src/Protocol/QuickTimePacket.cpp)
+        target_include_directories(iPhoneMirror.Linux.PipelineProbe PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src)
+        target_link_libraries(iPhoneMirror.Linux.PipelineProbe PRIVATE
+            iPhoneMirror.CompileOptions
+            PkgConfig::IPHONEMIRROR_FFMPEG
+            PkgConfig::IPHONEMIRROR_FFMPEG_FORMAT
             PkgConfig::IPHONEMIRROR_PLACEBO)
 
         # WP5 acceptance tool for the audio half. Also device-free: it plays a
@@ -438,8 +467,14 @@ if(WIN32)
     list(APPEND IPHONEMIRROR_CORE_INSTALL_TARGETS
         iPhoneMirror.UsbConfigurationSwitch)
 endif()
+# Windows ships a flat portable directory; Linux follows the prefix layout.
+if(WIN32)
+    set(IPHONEMIRROR_CORE_LIBRARY_DESTINATION .)
+else()
+    set(IPHONEMIRROR_CORE_LIBRARY_DESTINATION lib)
+endif()
 install(TARGETS ${IPHONEMIRROR_CORE_INSTALL_TARGETS}
     RUNTIME DESTINATION .
-    LIBRARY DESTINATION .
+    LIBRARY DESTINATION ${IPHONEMIRROR_CORE_LIBRARY_DESTINATION}
     ARCHIVE DESTINATION lib
 )

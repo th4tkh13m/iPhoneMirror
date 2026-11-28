@@ -343,4 +343,9 @@ std::vector<std::vector<std::uint8_t>> SessionProtocol::complete_display_reconfi
     return messages;
 }
 
+std::vector<std::vector<std::uint8_t>> SessionProtocol::video_requests() const {
+    if (device_video_clock_ == 0) return {};
+    return {make_need(device_video_clock_)};
+}
+
 } // namespace iPhoneMirror::quicktime

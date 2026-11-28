@@ -185,8 +185,10 @@ int main(int argc, char** argv) {
     }
 
     const auto consume = [&](std::span<const media::DecodedFrame> decoded) {
-        for (const auto& frame : decoded) {
+        for (auto frame : decoded) {
             ++frames;
+            if (!media::detail::materialize_gpu_frame(frame))
+                throw std::runtime_error("cannot download a GPU frame");
             if (!first) first = frame;
             if (output != nullptr) {
                 written_bytes += std::fwrite(frame.nv12.data(), 1,

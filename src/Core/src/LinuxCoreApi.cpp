@@ -14,14 +14,19 @@
 // would wait forever for frames.
 
 #include "iPhoneMirror/CoreApi.h"
+#include "iPhoneMirror/LinuxDeviceApi.h"
 
 #include "Capture/CaptureSession.h"
 #include "Device/DeviceManager.h"
 #include "LinuxCaptureBridge.h"
 #include "Logging.h"
 #include "Text/Utf.h"
+#include "Transport/QtUsbTransport.h"
+
+#include <libusb.h>
 
 #include <algorithm>
+#include <format>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -341,12 +346,24 @@ std::int32_t IM_CALL im_set_image_adjustments(float, float, float, float) {
     return not_implemented(L"图像调节", L"WP5");
 }
 
-std::int32_t IM_CALL im_set_audio_enabled(std::int32_t) {
-    return not_implemented(L"音频开关", L"WP5");
+std::int32_t IM_CALL im_set_audio_enabled(std::int32_t enabled) {
+    std::scoped_lock lock(capture_mutex);
+    if (!capture_session)
+        return fail(iPhoneMirror::Result::DeviceNotFound, L"没有正在运行的采集会话");
+    capture_session->set_audio_enabled(enabled != 0);
+    last_error.clear();
+    return static_cast<std::int32_t>(iPhoneMirror::Result::Ok);
 }
 
-std::int32_t IM_CALL im_set_audio_volume(float) {
-    return not_implemented(L"音量设置", L"WP5");
+std::int32_t IM_CALL im_set_audio_volume(float volume) {
+    if (!(volume >= 0.0F && volume <= 1.0F))
+        return fail(iPhoneMirror::Result::InvalidArgument, L"音量必须在 0 到 1 之间");
+    std::scoped_lock lock(capture_mutex);
+    if (!capture_session)
+        return fail(iPhoneMirror::Result::DeviceNotFound, L"没有正在运行的采集会话");
+    capture_session->set_audio_volume(volume);
+    last_error.clear();
+    return static_cast<std::int32_t>(iPhoneMirror::Result::Ok);
 }
 
 std::int32_t IM_CALL im_is_libusb0_device_available(const wchar_t*,
@@ -519,6 +536,53 @@ std::int32_t IM_CALL im_media_cast_set_playback_state(std::uint64_t, double,
 
 std::int32_t IM_CALL im_media_cast_request_stop() {
     return not_implemented(L"URL 视频停止", L"WP6 之后的 P6");
+}
+
+std::int32_t IM_CALL im_linux_reset_device(const wchar_t* serial) {
+    if (serial == nullptr || *serial == L'\0')
+        return fail(iPhoneMirror::Result::InvalidArgument, L"serial 不能为空");
+    std::scoped_lock lock(capture_mutex);
+    if (capture_session) {
+        return fail(iPhoneMirror::Result::SessionAlreadyExists,
+            L"已有采集会话在运行");
+    }
+    try {
+        iPhoneMirror::transport::AppleUsbIdentity identity;
+        identity.serial = iPhoneMirror::text::wide_to_utf8(serial);
+        iPhoneMirror::transport::QtUsbContext context(false);
+        const auto target = context.find_apple_device(identity, false);
+        if (!target)
+            return fail(iPhoneMirror::Result::DeviceNotFound, L"未找到设备");
+
+        libusb_device** devices{};
+        const auto count = libusb_get_device_list(context.native(), &devices);
+        int result = LIBUSB_ERROR_NO_DEVICE;
+        for (ssize_t index = 0; index < count; ++index) {
+            if (libusb_get_bus_number(devices[index]) != target->bus ||
+                libusb_get_device_address(devices[index]) != target->address)
+                continue;
+            libusb_device_handle* handle{};
+            result = libusb_open(devices[index], &handle);
+            if (result == LIBUSB_SUCCESS) {
+                result = libusb_reset_device(handle);
+                libusb_close(handle);
+            }
+            break;
+        }
+        if (count >= 0) libusb_free_device_list(devices, 1);
+        iPhoneMirror::logging::write(std::format("usb_device_reset result={}",
+            libusb_error_name(result)));
+        // NOT_FOUND means the device re-enumerated, which is the point.
+        if (result != LIBUSB_SUCCESS && result != LIBUSB_ERROR_NOT_FOUND) {
+            return fail(iPhoneMirror::Result::TransportUnavailable,
+                L"USB 设备复位失败");
+        }
+        last_error.clear();
+        return static_cast<std::int32_t>(iPhoneMirror::Result::Ok);
+    } catch (const std::exception& error) {
+        return fail(iPhoneMirror::Result::InternalError,
+            iPhoneMirror::text::utf8_to_wide(error.what()));
+    }
 }
 
 namespace iPhoneMirror::linux_bridge {

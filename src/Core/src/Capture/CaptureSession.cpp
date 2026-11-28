@@ -358,7 +358,13 @@ UsbConfigurationRestoreResult restore_usb_configuration(
     // libusb0/Apple filter stack this bounded state transition can take several
     // seconds; keep observing the descriptor/PnP evidence without issuing
     // another configuration request.
+#ifdef _WIN32
     constexpr auto RestoreObservationWindow = std::chrono::seconds(12);
+#else
+    // A Valeria-aware usbmuxd serves usbmux inside the capture configuration, so
+    // the device staying there is usual and harmless: observe briefly only.
+    constexpr auto RestoreObservationWindow = std::chrono::seconds(1);
+#endif
     auto deadline = std::chrono::steady_clock::now() + RestoreObservationWindow;
     while (std::chrono::steady_clock::now() < deadline) {
         auto observation = detail::UsbConfigurationObservation::Missing;
@@ -1335,6 +1341,11 @@ void CaptureSession::run(std::stop_token stop_token) noexcept {
             device_fp, configuration_restore_result.normal_observed,
             configuration_restore_result.disable_requested,
             active_normal_request_sent));
+#ifndef _WIN32
+        // Nothing for the user to repair; see RestoreObservationWindow.
+        publish_failure = false;
+        if (!restored) return true;
+#endif
         if (!restored && publish_failure) {
             set_stopped_warning(FailureKind::UsbConnection,
                 FailureStage::SessionTeardown,
@@ -1633,6 +1644,9 @@ void CaptureSession::run(std::stop_token stop_token) noexcept {
             std::uint64_t video_output_count{};
             detail::ProtectedVideoDetector protected_video_detector;
             bool native_probe_published{};
+#ifndef _WIN32
+            std::chrono::steady_clock::time_point next_gpu_analysis{};
+#endif
             bool reordered_timing_reported{};
             std::uint32_t applied_reconnect_generation{};
             std::deque<std::pair<std::int64_t, std::chrono::steady_clock::time_point>> input_times;
@@ -1929,14 +1943,32 @@ void CaptureSession::run(std::stop_token stop_token) noexcept {
                     // readback during a live format transition can race driver-owned
                     // NV12 surfaces and destabilize the capture process.
                     std::shared_ptr<const media::DecodedFrame> analysis_frame = published;
+#ifndef _WIN32
+                    // Linux GPU frames download safely under the decoder's own
+                    // locks. A few samples a second are enough for the detector,
+                    // whose thresholds span seconds, and cost far less than
+                    // downloading every frame.
+                    if (published && published->nv12.empty() && published->gpu_frame) {
+                        const auto now = std::chrono::steady_clock::now();
+                        if (now >= next_gpu_analysis) {
+                            next_gpu_analysis = now + std::chrono::milliseconds(250);
+                            auto sample_copy =
+                                std::make_shared<media::DecodedFrame>(*published);
+                            if (media::detail::materialize_gpu_frame(*sample_copy))
+                                analysis_frame = std::move(sample_copy);
+                        }
+                    }
+#endif
                     if (published) {
                         if (!analysis_frame->nv12.empty())
                             protected_video_detector.observe(
                                 frame_is_protected_black_candidate(*analysis_frame),
                                 std::chrono::steady_clock::now());
-                        protected_video_detected_.store(
-                            protected_video_detector.detected(),
-                            std::memory_order_release);
+                        const bool detected = protected_video_detector.detected();
+                        if (protected_video_detected_.exchange(
+                                detected, std::memory_order_acq_rel) != detected)
+                            logging::write(std::format(
+                                "video_worker protected_content={}", detected));
                     }
                     if (published && video_output_count % 15 == 0) {
                         if (adaptive_display && !native_probe_published &&
@@ -1980,10 +2012,26 @@ void CaptureSession::run(std::stop_token stop_token) noexcept {
         detail::FastStreamReconnectGate fast_stream_reconnect_gate;
         detail::StreamingSilenceWatchdog media_silence_watchdog;
         detail::StreamingSilenceWatchdog video_silence_watchdog;
+#ifndef _WIN32
+        detail::StreamingSilenceWatchdog audio_silence_watchdog;
+        // State of the current video gap.
+        std::chrono::steady_clock::time_point next_video_request{};
+        std::chrono::steady_clock::time_point next_request_report{};
+        std::uint64_t video_requests_sent{};
+        std::uint32_t stall_packets_logged{};
+#endif
         const auto request_fast_reconnect_for_missing_frame_rate = [&] {
             const auto now = std::chrono::steady_clock::now();
             if (video_silence_watchdog.silence_duration(now) <
                 std::chrono::milliseconds(2500)) return;
+#ifndef _WIN32
+            // A reconnect cuts the audio, so while audio still arrives the
+            // video requests below get longer to restart the picture first.
+            if (audio_silence_watchdog.silence_duration(now) <
+                    std::chrono::milliseconds(2500) &&
+                video_silence_watchdog.silence_duration(now) <
+                    std::chrono::seconds(5)) return;
+#endif
             if (!fast_stream_reconnect_gate.request()) return;
             fast_stream_reconnect_requested.store(true, std::memory_order_release);
             {
@@ -1997,6 +2045,39 @@ void CaptureSession::run(std::stop_token stop_token) noexcept {
                     "attempt={} video_silence_intervals=10 usb_configuration=retained",
                     fast_stream_reconnect_gate.attempt_count()));
         };
+#ifndef _WIN32
+        // The device sends a frame per request, but at times (seen with the
+        // camera, and once a CoreDevice screen stream starts) the request made
+        // after each frame brings nothing while a later one is answered at once.
+        // So ask again as soon as a frame is late. A quiet screen costs a few
+        // small writes and keeps audio untouched, unlike a reconnect.
+        const auto request_missing_video = [&] {
+            constexpr auto LateAfter = std::chrono::milliseconds(20);
+            constexpr auto Interval = std::chrono::milliseconds(15);
+            const auto now = std::chrono::steady_clock::now();
+            if (protocol.state() != quicktime::SessionState::Streaming ||
+                now < next_video_request ||
+                video_silence_watchdog.silence_duration(now) < LateAfter) return;
+            next_video_request = now + Interval;
+            const auto requests = protocol.video_requests();
+            if (requests.empty()) return;
+            try {
+                for (const auto& request : requests) usb->write(request, 500);
+                ++video_requests_sent;
+            } catch (const std::exception& error) {
+                logging::write(logging::Level::Warning, "video",
+                    std::format("video_stall request_failed={}", error.what()));
+            }
+            if (now >= next_request_report) {
+                next_request_report = now + std::chrono::seconds(10);
+                logging::write(std::format(
+                    "video_stall frame_requests total={} silent_ms={} frames={}",
+                    video_requests_sent,
+                    video_silence_watchdog.silence_duration(now).count(),
+                    protocol.video_frames()));
+            }
+        };
+#endif
         const auto detect_streaming_media_silence = [&] {
             const auto now = std::chrono::steady_clock::now();
             if (!media_silence_watchdog.expired(now)) return;
@@ -2050,6 +2131,9 @@ void CaptureSession::run(std::stop_token stop_token) noexcept {
                     usb->write(quicktime::make_ping(), 1000);
                     media_silence_watchdog.arm(std::chrono::steady_clock::now());
                     video_silence_watchdog.arm(std::chrono::steady_clock::now());
+#ifndef _WIN32
+                    audio_silence_watchdog.reset();
+#endif
                     first_video_wait_started.reset();
                     ping_recovery_attempted = true;
                     ping_deadline = std::chrono::steady_clock::now() +
@@ -2078,6 +2162,9 @@ void CaptureSession::run(std::stop_token stop_token) noexcept {
                         "QuickTime session established but no video frame arrived within 12 seconds");
                 }
             }
+#ifndef _WIN32
+            request_missing_video();
+#endif
             if (count == 0) {
                 request_fast_reconnect_for_missing_frame_rate();
                 detect_streaming_media_silence();
@@ -2141,6 +2228,21 @@ void CaptureSession::run(std::stop_token stop_token) noexcept {
                     logging::write(std::format("async_sprp bytes={} hex={}",
                         packet.payload.size(), preview));
                 }
+#ifndef _WIN32
+                // What the device says while video is missing explains why.
+                if (stall_packets_logged < 24 && !packet.is_audio_sample() &&
+                    !packet.is_video_sample() &&
+                    video_silence_watchdog.silence_duration(
+                        std::chrono::steady_clock::now()) >=
+                        std::chrono::milliseconds(1500)) {
+                    ++stall_packets_logged;
+                    logging::write(std::format(
+                        "video_stall packet kind={} subtype={} bytes={}",
+                        static_cast<unsigned>(packet.kind),
+                        quicktime::fourcc_string(packet.subtype),
+                        packet.payload.size()));
+                }
+#endif
                 auto event = protocol.process(packet);
                 if (event.state == quicktime::SessionState::Error) throw std::runtime_error(event.warning);
                 for (const auto& response : event.outbound) usb->write(response, 1000);
@@ -2271,7 +2373,14 @@ void CaptureSession::run(std::stop_token stop_token) noexcept {
                 if (event.video_sample || event.audio_sample) {
                     const auto media_received_at = std::chrono::steady_clock::now();
                     media_silence_watchdog.observe_media(media_received_at);
+#ifndef _WIN32
+                    if (event.audio_sample)
+                        audio_silence_watchdog.observe_media(media_received_at);
+#endif
                     if (event.video_sample) {
+#ifndef _WIN32
+                        stall_packets_logged = 0;
+#endif
                         video_silence_watchdog.observe_media(media_received_at);
                         if (fast_stream_reconnect_gate.observe_video_frame())
                             logging::write(std::format(
@@ -2308,7 +2417,9 @@ void CaptureSession::run(std::stop_token stop_token) noexcept {
                     const auto now = media_received_at;
                     const double fps_seconds = std::chrono::duration<double>(now - fps_sample_at).count();
                     if (fps_seconds >= 0.5) {
-                        snapshot_.fps = static_cast<double>(
+                        // The counter restarts after a stream reconnect.
+                        snapshot_.fps = snapshot_.video_frames < fps_sample_frames
+                            ? 0.0 : static_cast<double>(
                             snapshot_.video_frames - fps_sample_frames) / fps_seconds;
                         fps_sample_frames = snapshot_.video_frames;
                         fps_sample_at = now;

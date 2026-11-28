@@ -60,6 +60,8 @@ public:
     [[nodiscard]] std::vector<std::vector<std::uint8_t>> begin_display_reconfigure(
         std::uint32_t width, std::uint32_t height);
     [[nodiscard]] std::vector<std::vector<std::uint8_t>> complete_display_reconfigure();
+    // Asks for the next video frame again; empty before the video clock exists.
+    [[nodiscard]] std::vector<std::vector<std::uint8_t>> video_requests() const;
     void set_demo_mode(bool enabled) noexcept { options_.demo_mode = enabled; }
     void reset();
 
