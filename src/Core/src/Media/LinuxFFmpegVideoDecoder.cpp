@@ -18,6 +18,7 @@
 #include "Media/LinuxFFmpegVideoDecoder.h"
 
 #include "Media/H264.h"
+#include "Media/LinuxVulkanDevice.h"
 #include "Media/VideoFormats.h"
 
 extern "C" {
@@ -30,9 +31,11 @@ extern "C" {
 
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -63,18 +66,26 @@ struct HwDeviceDeleter {
     void operator()(AVBufferRef* value) const noexcept { av_buffer_unref(&value); }
 };
 
-// True when this decoder advertises a VAAPI hardware configuration. Asking the
-// codec is the only reliable check: the build may lack the hwaccel even when the
-// platform has a render node.
-[[nodiscard]] bool supports_vaapi(const AVCodec& codec) noexcept {
+// True when this decoder advertises a hardware configuration of the given type.
+// Asking the codec is the only reliable check: the build may lack the hwaccel
+// even when the platform has a device for it.
+[[nodiscard]] bool supports_hardware(const AVCodec& codec,
+    AVHWDeviceType type) noexcept {
     for (int index = 0;; ++index) {
         const AVCodecHWConfig* config = avcodec_get_hw_config(&codec, index);
         if (config == nullptr) return false;
-        if (config->device_type == AV_HWDEVICE_TYPE_VAAPI &&
+        if (config->device_type == type &&
             (config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) != 0) {
             return true;
         }
     }
+}
+
+// IPHONEMIRROR_HWDECODE restricts the hardware path for comparison and for
+// working around a broken driver. Unset allows every path.
+[[nodiscard]] bool hardware_path_allowed(std::string_view name) noexcept {
+    const char* const value = std::getenv("IPHONEMIRROR_HWDECODE");
+    return value == nullptr || *value == '\0' || name == value;
 }
 
 [[nodiscard]] std::string av_error_text(int error) {
@@ -235,32 +246,57 @@ public:
             context->framerate.den = static_cast<int>(fps_denominator);
         }
 
-        // VAAPI when the caller asked for hardware and the platform can supply
-        // it. Every failure below falls through to software rather than throwing:
-        // a missing render node or a codec the driver does not implement is a
-        // normal state on Linux, not a reason to refuse to decode.
+        // Hardware when the caller allows it: Vulkan Video first because its
+        // frames reach the renderer without a copy, then VAAPI. Every failure
+        // below falls through rather than throwing: a missing device or a codec
+        // the driver does not implement is a normal state on Linux, not a reason
+        // to refuse to decode.
         std::string acceleration_note{"software"};
         auto acceleration = DecoderAcceleration::Software;
         std::unique_ptr<AVBufferRef, HwDeviceDeleter> hw_device;
-        if (preference_ != DecoderPreference::SoftwareCompatible &&
-            supports_vaapi(*codec)) {
-            AVBufferRef* raw_device{};
-            const int result = av_hwdevice_ctx_create(&raw_device,
-                AV_HWDEVICE_TYPE_VAAPI, nullptr, nullptr, 0);
-            if (result < 0) {
-                acceleration_note = std::format("software, vaapi unavailable: {}",
-                    av_error_text(result));
-            } else {
-                hw_device.reset(raw_device);
+        std::shared_ptr<LinuxVulkanDevice> vulkan_device;
+        AVPixelFormat hardware_format = AV_PIX_FMT_NONE;
+        if (preference_ != DecoderPreference::SoftwareCompatible) {
+            std::string unavailable;
+            if (hardware_path_allowed("vulkan") &&
+                supports_hardware(*codec, AV_HWDEVICE_TYPE_VULKAN)) {
+                vulkan_device = acquire_linux_vulkan_device(nullptr, unavailable);
+                if (vulkan_device) {
+                    hw_device.reset(av_buffer_ref(vulkan_device->av_device()));
+                    if (!hw_device)
+                        throw std::runtime_error("av_buffer_ref failed");
+                    hardware_format = AV_PIX_FMT_VULKAN;
+                    acceleration_note = "vulkan";
+                }
+            }
+            if (!hw_device && hardware_path_allowed("vaapi") &&
+                supports_hardware(*codec, AV_HWDEVICE_TYPE_VAAPI)) {
+                AVBufferRef* raw_device{};
+                const int result = av_hwdevice_ctx_create(&raw_device,
+                    AV_HWDEVICE_TYPE_VAAPI, nullptr, nullptr, 0);
+                if (result < 0) {
+                    unavailable = av_error_text(result);
+                } else {
+                    hw_device.reset(raw_device);
+                    hardware_format = AV_PIX_FMT_VAAPI;
+                    acceleration_note = "vaapi";
+                }
+            }
+            if (hw_device) {
                 context->hw_device_ctx = av_buffer_ref(hw_device.get());
                 if (context->hw_device_ctx == nullptr)
                     throw std::runtime_error("av_buffer_ref failed");
                 context->opaque = this;
                 context->get_format = &FFmpegVideoDecoder::select_pixel_format;
                 acceleration = DecoderAcceleration::Hardware;
-                acceleration_note = "vaapi";
+            } else if (!unavailable.empty()) {
+                acceleration_note = std::format(
+                    "software, hardware unavailable: {}", unavailable);
             }
         }
+        // Read by get_format, which avcodec_open2 may already call.
+        hardware_format_ = hardware_format;
+        acceleration_.store(acceleration, std::memory_order_relaxed);
 
         if (const int result = avcodec_open2(context.get(), codec, nullptr);
             result < 0) {
@@ -270,7 +306,7 @@ public:
 
         context_ = std::move(context);
         hw_device_ = std::move(hw_device);
-        acceleration_.store(acceleration, std::memory_order_relaxed);
+        vulkan_device_ = std::move(vulkan_device);
         format_ = format;
         output_format_ = format.bit_depth_luma > 8 || format.bit_depth_chroma > 8
             ? PixelFormat::P010
@@ -352,28 +388,86 @@ public:
     }
 
 private:
-    // libavcodec asks which of the formats it can produce we want. Picking
-    // AV_PIX_FMT_VAAPI keeps the frame on the GPU; anything else means the
-    // hwaccel did not initialize and the software path is what we get.
+    // libavcodec asks which of the formats it can produce we want. Picking the
+    // hardware format keeps the frame on the GPU. When it is not offered the
+    // hwaccel did not initialize, and the first software format is what we get.
     static AVPixelFormat select_pixel_format(AVCodecContext* context,
         const AVPixelFormat* formats) noexcept {
+        auto* self = static_cast<FFmpegVideoDecoder*>(context->opaque);
         for (const AVPixelFormat* candidate = formats;
             *candidate != AV_PIX_FMT_NONE; ++candidate) {
-            if (*candidate == AV_PIX_FMT_VAAPI) return *candidate;
+            if (*candidate == self->hardware_format_) return *candidate;
         }
-        if (context != nullptr && context->opaque != nullptr) {
-            static_cast<FFmpegVideoDecoder*>(context->opaque)->acceleration_.store(
-                DecoderAcceleration::Software, std::memory_order_relaxed);
+        self->acceleration_.store(DecoderAcceleration::Software,
+            std::memory_order_relaxed);
+        for (const AVPixelFormat* candidate = formats;
+            *candidate != AV_PIX_FMT_NONE; ++candidate) {
+            const auto* description = av_pix_fmt_desc_get(*candidate);
+            if (description != nullptr &&
+                (description->flags & AV_PIX_FMT_FLAG_HWACCEL) == 0) {
+                return *candidate;
+            }
         }
-        return formats[0];
+        return AV_PIX_FMT_NONE;
     }
 
-    // A VAAPI frame lives in GPU memory, so it has to come down before the
+    // Publishes a Vulkan frame as it is: the DecodedFrame holds a reference to
+    // the decoder surface and no pixels. Returns nullopt for a surface format
+    // the seam cannot describe, which then takes the download path.
+    [[nodiscard]] std::optional<DecodedFrame> share(const AVFrame& source,
+        std::int64_t fallback_timestamp_100ns) {
+        if (source.format != AV_PIX_FMT_VULKAN || source.hw_frames_ctx == nullptr)
+            return std::nullopt;
+        const auto* frames = reinterpret_cast<const AVHWFramesContext*>(
+            source.hw_frames_ctx->data);
+        const auto expected = output_format_ == PixelFormat::P010
+            ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
+        if (frames->sw_format != expected) return std::nullopt;
+        const auto width = static_cast<std::uint32_t>(std::max(source.width, 0)) & ~1U;
+        const auto height = static_cast<std::uint32_t>(std::max(source.height, 0)) & ~1U;
+        if (!detail::checked_video_buffer_size(width, height, output_format_))
+            return std::nullopt;
+
+        auto shared = std::make_shared<DecodedFrame::SharedGpuFrame>();
+        shared->shared_handle = av_frame_clone(&source);
+        if (shared->shared_handle == nullptr)
+            throw std::runtime_error("av_frame_clone failed");
+        shared->width = width;
+        shared->height = height;
+        shared->pixel_format = output_format_;
+
+        auto frame = describe(source, width, height, fallback_timestamp_100ns);
+        frame.gpu_frame = std::move(shared);
+        return frame;
+    }
+
+    // The parts of a DecodedFrame that do not depend on where the pixels live.
+    [[nodiscard]] DecodedFrame describe(const AVFrame& source,
+        std::uint32_t width, std::uint32_t height,
+        std::int64_t fallback_timestamp_100ns) const {
+        DecodedFrame frame;
+        frame.width = width;
+        frame.height = height;
+        frame.pixel_format = output_format_;
+        frame.stride = static_cast<std::int32_t>(
+            output_format_ == PixelFormat::P010 ? width * 2U : width);
+        frame.timestamp_100ns = source.pts == AV_NOPTS_VALUE
+            ? fallback_timestamp_100ns
+            : source.pts;
+        frame.received_at = std::chrono::steady_clock::now();
+        frame.color = merge_color_description(format_, source);
+        return frame;
+    }
+
+    // A hardware frame lives in GPU memory, so it has to come down before the
     // packing conversion can touch it. Anything else is already in system
     // memory and is returned unchanged.
     [[nodiscard]] const AVFrame* download(const AVFrame& source,
         AVFrame& destination) {
-        if (source.format != AV_PIX_FMT_VAAPI) return &source;
+        if (source.format != AV_PIX_FMT_VAAPI &&
+            source.format != AV_PIX_FMT_VULKAN) {
+            return &source;
+        }
         if (const int result = av_hwframe_transfer_data(&destination, &source, 0);
             result < 0) {
             throw std::runtime_error(std::format(
@@ -407,8 +501,12 @@ private:
                 throw std::runtime_error(std::format(
                     "avcodec_receive_frame failed: {}", av_error_text(result)));
             }
-            frames.push_back(convert(*download(*frame, *software),
-                fallback_timestamp_100ns));
+            if (auto shared = share(*frame, fallback_timestamp_100ns)) {
+                frames.push_back(std::move(*shared));
+            } else {
+                frames.push_back(convert(*download(*frame, *software),
+                    fallback_timestamp_100ns));
+            }
             av_frame_unref(frame.get());
             av_frame_unref(software.get());        }
         return frames;
@@ -430,23 +528,18 @@ private:
                 width, height, pixel_format_name(output_format_)));
         }
 
-        DecodedFrame frame;
-        frame.width = width;
-        frame.height = height;
-        frame.pixel_format = output_format_;
-        frame.stride = static_cast<std::int32_t>(
-            output_format_ == PixelFormat::P010 ? width * 2U : width);
-        frame.timestamp_100ns = source.pts == AV_NOPTS_VALUE
-            ? fallback_timestamp_100ns
-            : source.pts;
-        frame.received_at = std::chrono::steady_clock::now();
-        frame.color = merge_color_description(format_, source);
+        auto frame = describe(source, width, height, fallback_timestamp_100ns);
         frame.nv12.resize(*size);
 
         const auto destination_format = output_format_ == PixelFormat::P010
             ? AV_PIX_FMT_P010LE
             : AV_PIX_FMT_NV12;
-        const auto source_format = static_cast<AVPixelFormat>(source.format);
+        // The "J" formats only mean "full range". The packing here must not
+        // rescale samples: range travels in frame.color for the renderer to
+        // apply, and swscale would compress a J source into limited range.
+        auto source_format = static_cast<AVPixelFormat>(source.format);
+        if (source_format == AV_PIX_FMT_YUVJ420P)
+            source_format = AV_PIX_FMT_YUV420P;
         if (!scaler_ || scaler_source_format_ != source_format ||
             scaler_source_width_ != static_cast<int>(width) ||
             scaler_source_height_ != static_cast<int>(height)) {
@@ -484,6 +577,9 @@ private:
     DecoderPreference preference_;
     std::unique_ptr<AVCodecContext, CodecContextDeleter> context_;
     std::unique_ptr<AVBufferRef, HwDeviceDeleter> hw_device_;
+    // Keeps the shared device registered while this decoder uses it.
+    std::shared_ptr<LinuxVulkanDevice> vulkan_device_;
+    AVPixelFormat hardware_format_{AV_PIX_FMT_NONE};
     // Written by the get_format callback on the decode thread and read by the
     // capture session's stats, so it is atomic rather than a plain enum.
     std::atomic<DecoderAcceleration> acceleration_{DecoderAcceleration::Software};

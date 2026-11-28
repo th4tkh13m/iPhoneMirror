@@ -21,7 +21,7 @@ internal struct PreviewSurface
     public uint Width;
     public uint Height;
     public uint VkFormat;
-    public uint Reserved;
+    public uint VkUsage;
     public ulong AllocationSize;
     public ulong AllocationOffset;
 }

@@ -38,6 +38,7 @@ struct ExportedSurface {
     // Vulkan format enumerator, passed straight through so the importer does not
     // have to re-derive it from the layout.
     std::uint32_t vk_format{};
+    std::uint32_t vk_usage{};
     std::uint64_t allocation_size{};
     std::uint64_t allocation_offset{};
 };
@@ -60,6 +61,8 @@ public:
     [[nodiscard]] virtual std::uint32_t target_height() const noexcept = 0;
     [[nodiscard]] virtual std::string_view device_name() const noexcept = 0;
     [[nodiscard]] virtual std::string_view last_error() const noexcept = 0;
+    // True when the most recent present() sampled the decoder surface directly.
+    [[nodiscard]] virtual bool zero_copy() const noexcept = 0;
 };
 
 // device_uuid, when not null, points at the 16-byte Vulkan physical-device UUID
@@ -68,11 +71,14 @@ public:
 // imported by a compositor running on another, and Avalonia rejects it at
 // present time with PlatformGraphicsContextLostException rather than at import.
 //
+// exportable = false keeps the target private, for a host with no importer to
+// hand the image back: an exported target requires that handover every frame.
+//
 // Throws std::runtime_error when Vulkan or libplacebo cannot be initialized,
 // which on Linux is an ordinary outcome on a machine with no usable GPU. Never
 // returns null.
 [[nodiscard]] std::unique_ptr<ILinuxPreviewRenderer> make_placebo_preview_renderer(
     std::uint32_t target_width, std::uint32_t target_height,
-    const std::uint8_t* device_uuid = nullptr);
+    const std::uint8_t* device_uuid = nullptr, bool exportable = true);
 
 } // namespace iPhoneMirror::media

@@ -78,7 +78,7 @@ std::int32_t IM_CALL im_linux_preview_describe(
         .width = exported.width,
         .height = exported.height,
         .vk_format = exported.vk_format,
-        .reserved = 0,
+        .vk_usage = exported.vk_usage,
         .allocation_size = exported.allocation_size,
         .allocation_offset = exported.allocation_offset,
     };
@@ -148,4 +148,23 @@ std::int32_t IM_CALL im_linux_preview_present_latest() {
     }
     preview_error.clear();
     return static_cast<std::int32_t>(iPhoneMirror::Result::Ok);
+}
+
+std::int32_t IM_CALL im_linux_preview_latest_frame(std::uint32_t* width,
+    std::uint32_t* height, std::int64_t* frame_id) {
+    if (width == nullptr || height == nullptr || frame_id == nullptr)
+        return static_cast<std::int32_t>(iPhoneMirror::Result::InvalidArgument);
+    const auto frame = iPhoneMirror::linux_bridge::latest_render_frame();
+    if (!frame)
+        return static_cast<std::int32_t>(iPhoneMirror::Result::DeviceNotFound);
+    *width = frame->width;
+    *height = frame->height;
+    *frame_id = static_cast<std::int64_t>(
+        frame->received_at.time_since_epoch().count()) ^ frame->timestamp_100ns;
+    return static_cast<std::int32_t>(iPhoneMirror::Result::Ok);
+}
+
+std::int32_t IM_CALL im_linux_preview_zero_copy() {
+    std::scoped_lock lock(preview_mutex);
+    return renderer && renderer->zero_copy() ? 1 : 0;
 }

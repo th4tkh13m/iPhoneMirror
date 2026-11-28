@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=iPhone Mirror
+Comment=Show an iPhone or iPad screen on this computer over USB
+Exec=@IPHONEMIRROR_APP_BINARY@
+Icon=@IPHONEMIRROR_APP_ICON@
+Terminal=false
+Categories=Utility;
+Keywords=iphone;ipad;mirror;screen;
+StartupWMClass=iphonemirror

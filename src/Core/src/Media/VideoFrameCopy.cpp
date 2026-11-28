@@ -11,9 +11,8 @@
 // classify_dxva_mode() reads DXVA mode constants from the Windows SDK. Both
 // stay in MediaFoundationDecoder.cpp.
 //
-// DecodedFrame::SharedGpuFrame releases a Windows shared-texture handle; on
-// Linux no decoder produces shared GPU frames, so the destructor has nothing
-// to release.
+// DecodedFrame::SharedGpuFrame releases a Windows shared-texture handle here;
+// the Linux definition lives in LinuxSharedGpuFrame.cpp.
 
 #include "Media/VideoFormats.h"
 
@@ -492,6 +491,7 @@ SdrRgb convert_yuv_to_sdr(double y, double cb, double cr,
 
 } // namespace detail
 
+#ifdef _WIN32
 DecodedFrame::SharedGpuFrame::~SharedGpuFrame() {
 #ifdef _WIN32
     if (shared_handle) {
@@ -503,5 +503,6 @@ DecodedFrame::SharedGpuFrame::~SharedGpuFrame() {
     shared_handle = nullptr;
 #endif
 }
+#endif
 
 } // namespace iPhoneMirror::media

@@ -12,9 +12,15 @@
 
 #include "Media/LinuxPlaceboRenderer.h"
 
+#include "Media/LinuxVulkanDevice.h"
+
 extern "C" {
+#include <libavutil/hwcontext.h>
+#include <libavutil/hwcontext_vulkan.h>
 #include <libplacebo/renderer.h>
 #include <libplacebo/vulkan.h>
+#define PL_LIBAV_IMPLEMENTATION 0
+#include <libplacebo/utils/libav.h>
 }
 
 #include <algorithm>
@@ -70,7 +76,8 @@ constexpr VkImageLayout SharedLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 class PlaceboPreviewRenderer final : public ILinuxPreviewRenderer {
 public:
     PlaceboPreviewRenderer(std::uint32_t target_width,
-        std::uint32_t target_height, const std::uint8_t* device_uuid)
+        std::uint32_t target_height, const std::uint8_t* device_uuid,
+        bool exportable)
         : width_(target_width), height_(target_height) {
         if (width_ == 0 || height_ == 0)
             throw std::invalid_argument("the preview target has no area");
@@ -80,12 +87,23 @@ public:
         log_ = pl_log_create(PL_API_VER, &log_params);
         if (log_ == nullptr) throw std::runtime_error("pl_log_create failed");
 
-        struct pl_vulkan_params vulkan_params = pl_vulkan_default_params;
-        // Same physical device as the importer, or the handover fails later in a
-        // place that does not name the cause.
-        if (device_uuid != nullptr)
-            std::memcpy(vulkan_params.device_uuid, device_uuid, 16);
-        vulkan_ = pl_vulkan_create(log_, &vulkan_params);
+        // Prefer the device Vulkan Video decodes on, so decoded frames can be
+        // sampled directly. A machine where FFmpeg cannot create it still gets a
+        // renderer of its own, which works from downloaded frames.
+        std::string shared_error;
+        shared_device_ = acquire_linux_vulkan_device(device_uuid, shared_error);
+        if (shared_device_) {
+            vulkan_ = import_shared_device();
+            if (vulkan_ == nullptr) shared_device_.reset();
+        }
+        if (vulkan_ == nullptr) {
+            struct pl_vulkan_params vulkan_params = pl_vulkan_default_params;
+            // Same physical device as the importer, or the handover fails later
+            // in a place that does not name the cause.
+            if (device_uuid != nullptr)
+                std::memcpy(vulkan_params.device_uuid, device_uuid, 16);
+            vulkan_ = pl_vulkan_create(log_, &vulkan_params);
+        }
         if (vulkan_ == nullptr) {
             destroy();
             throw std::runtime_error("pl_vulkan_create failed: no usable Vulkan device");
@@ -109,7 +127,7 @@ public:
         // Exportable when the platform allows it. Not fatal if it does not: the
         // readback path is what the acceptance tool uses, and a machine that
         // cannot share a Vulkan image should say so rather than refuse to render.
-        const bool can_export =
+        const bool can_export = exportable &&
             (vulkan_->gpu->export_caps.tex & PL_HANDLE_FD) != 0 &&
             (vulkan_->gpu->export_caps.sync & PL_HANDLE_FD) != 0;
         if (can_export) target_params.export_handle = PL_HANDLE_FD;
@@ -138,8 +156,113 @@ public:
         // on `available` is what stops us overwriting a frame it is still
         // sampling; the first present has nothing to take back.
         release_from_importer(available_);
-        if (frame.width == 0 || frame.height == 0 || frame.nv12.empty())
+        if (frame.width == 0 || frame.height == 0)
             return fail("the decoded frame is empty");
+        if (is_on_this_device(frame)) return present_shared(frame);
+        if (frame.nv12.empty() && frame.gpu_frame) {
+            // Decoded on a different device: bring the pixels through the host.
+            auto downloaded = frame;
+            if (!detail::materialize_gpu_frame(downloaded))
+                return fail("cannot download the GPU frame");
+            return present_downloaded(downloaded);
+        }
+        return present_downloaded(frame);
+    }
+
+private:
+    [[nodiscard]] pl_vulkan import_shared_device() noexcept {
+        const auto* context = reinterpret_cast<AVHWDeviceContext*>(
+            shared_device_->av_device()->data);
+        const auto* vulkan = static_cast<const AVVulkanDeviceContext*>(
+            context->hwctx);
+
+        // The first family with the capability that also has `without` unset,
+        // falling back to any family with the capability.
+        const auto queue = [vulkan](VkQueueFlags wanted, VkQueueFlags without) {
+            pl_vulkan_queue result{};
+            for (const bool strict : {true, false}) {
+                for (int index = 0; index < vulkan->nb_qf; ++index) {
+                    const auto& family = vulkan->qf[index];
+                    if ((family.flags & wanted) == 0 ||
+                        (strict && (family.flags & without) != 0)) continue;
+                    result.index = static_cast<std::uint32_t>(family.idx);
+                    result.count = static_cast<std::uint32_t>(family.num);
+                    result.flags = vulkan->queue_flags;
+                    return result;
+                }
+            }
+            return result;
+        };
+
+        struct pl_vulkan_import_params params = {};
+        params.instance = vulkan->inst;
+        params.get_proc_addr = vulkan->get_proc_addr;
+        params.phys_device = vulkan->phys_dev;
+        params.device = vulkan->act_dev;
+        params.extensions = vulkan->enabled_dev_extensions;
+        params.num_extensions = vulkan->nb_enabled_dev_extensions;
+        params.queue_graphics = queue(VK_QUEUE_GRAPHICS_BIT, 0);
+        params.queue_compute = queue(VK_QUEUE_COMPUTE_BIT, VK_QUEUE_GRAPHICS_BIT);
+        params.queue_transfer = queue(VK_QUEUE_TRANSFER_BIT,
+            VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
+        params.features = &vulkan->device_features;
+#if FF_API_VULKAN_SYNC_QUEUES
+        // Decoding and rendering submit from different threads, so both must
+        // take the same queue locks. FFmpeg deprecates these callbacks in favour
+        // of VK_KHR_internally_synchronized_queues and leaves them null when
+        // that extension makes locking unnecessary.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+        if (vulkan->lock_queue != nullptr && vulkan->unlock_queue != nullptr) {
+            params.queue_ctx = const_cast<AVHWDeviceContext*>(context);
+            params.lock_queue = [](void* opaque, std::uint32_t family,
+                                    std::uint32_t index) {
+                auto* device = static_cast<AVHWDeviceContext*>(opaque);
+                static_cast<AVVulkanDeviceContext*>(device->hwctx)->lock_queue(
+                    device, family, index);
+            };
+            params.unlock_queue = [](void* opaque, std::uint32_t family,
+                                      std::uint32_t index) {
+                auto* device = static_cast<AVHWDeviceContext*>(opaque);
+                static_cast<AVVulkanDeviceContext*>(device->hwctx)->unlock_queue(
+                    device, family, index);
+            };
+        }
+#pragma GCC diagnostic pop
+#endif
+        return pl_vulkan_import(log_, &params);
+    }
+
+    [[nodiscard]] bool is_on_this_device(const DecodedFrame& frame) const noexcept {
+        if (!shared_device_ || !frame.gpu_frame ||
+            frame.gpu_frame->shared_handle == nullptr) return false;
+        const auto* source = static_cast<const AVFrame*>(
+            frame.gpu_frame->shared_handle);
+        if (source->format != AV_PIX_FMT_VULKAN ||
+            source->hw_frames_ctx == nullptr) return false;
+        const auto* frames = reinterpret_cast<const AVHWFramesContext*>(
+            source->hw_frames_ctx->data);
+        const auto* vulkan = static_cast<const AVVulkanDeviceContext*>(
+            frames->device_ctx->hwctx);
+        return vulkan->act_dev == vulkan_->device;
+    }
+
+    // Samples the decoder surface in place.
+    [[nodiscard]] bool present_shared(const DecodedFrame& frame) {
+        struct pl_avframe_params params = {};
+        params.frame = static_cast<const AVFrame*>(frame.gpu_frame->shared_handle);
+        struct pl_frame image = {};
+        if (!pl_map_avframe_ex(vulkan_->gpu, &image, &params))
+            return fail("pl_map_avframe_ex failed");
+        describe_image(frame, image);
+        const bool rendered = render(image);
+        pl_unmap_avframe(vulkan_->gpu, &image);
+        if (rendered) zero_copy_ = true;
+        return rendered;
+    }
+
+    [[nodiscard]] bool present_downloaded(const DecodedFrame& frame) {
+        if (frame.nv12.empty()) return fail("the decoded frame is empty");
         const bool ten_bit = frame.pixel_format == PixelFormat::P010;
         const int component_bytes = ten_bit ? 2 : 1;
         const auto luma_stride = static_cast<std::size_t>(frame.stride);
@@ -168,20 +291,37 @@ public:
         image.planes[1].components = 2;
         image.planes[1].component_mapping[0] = PL_CHANNEL_U;
         image.planes[1].component_mapping[1] = PL_CHANNEL_V;
-        image.repr.sys = map_matrix(frame.color.matrix);
-        image.repr.levels = frame.color.range == coremedia::ColorRange::Full
-            ? PL_COLOR_LEVELS_FULL
-            : PL_COLOR_LEVELS_LIMITED;
         // P010 carries 10 significant bits in the high end of each 16-bit word;
         // saying so is what stops libplacebo treating it as a 16-bit signal.
         image.repr.bits.sample_depth = ten_bit ? 16 : 8;
         image.repr.bits.color_depth = ten_bit ? 10 : 8;
         image.repr.bits.bit_shift = ten_bit ? 6 : 0;
+        describe_image(frame, image);
+        if (!render(image)) return false;
+        zero_copy_ = false;
+        return true;
+    }
+
+    // Applies the frame's own colour description and visible size. The decoder
+    // has already merged the stream metadata with the format description, so
+    // both upload paths treat colour identically.
+    static void describe_image(const DecodedFrame& frame,
+        struct pl_frame& image) noexcept {
+        image.repr.sys = map_matrix(frame.color.matrix);
+        image.repr.levels = frame.color.range == coremedia::ColorRange::Full
+            ? PL_COLOR_LEVELS_FULL
+            : PL_COLOR_LEVELS_LIMITED;
         image.color.primaries = map_primaries(frame.color.primaries);
         image.color.transfer = map_transfer(frame.color.transfer);
         image.crop = pl_rect2df{0.0F, 0.0F, static_cast<float>(frame.width),
             static_cast<float>(frame.height)};
+        // DecodedFrame carries no chroma siting, and the Windows preview samples
+        // chroma centred. Pin it so a mapped surface, which arrives tagged from
+        // the bitstream, renders exactly like an uploaded one.
+        pl_frame_set_chroma_location(&image, PL_CHROMA_CENTER);
+    }
 
+    [[nodiscard]] bool render(const struct pl_frame& image) {
         struct pl_frame target = {};
         target.num_planes = 1;
         target.planes[0].texture = target_;
@@ -223,10 +363,14 @@ public:
             if (!pl_vulkan_hold_ex(vulkan_->gpu, &hold))
                 return fail("pl_vulkan_hold_ex failed");
             held_ = true;
+            // A binary semaphore may only be waited on once its signal has been
+            // submitted, so hand the work to the GPU before returning.
+            pl_gpu_flush(vulkan_->gpu);
         }
         return true;
     }
 
+public:
     [[nodiscard]] bool read_back_rgba(
         std::span<std::uint8_t> destination) override {
         last_error_.clear();
@@ -273,6 +417,7 @@ public:
     [[nodiscard]] std::string_view last_error() const noexcept override {
         return last_error_;
     }
+    [[nodiscard]] bool zero_copy() const noexcept override { return zero_copy_; }
 
 private:
     void release_from_importer(VkSemaphore wait) noexcept {
@@ -340,7 +485,8 @@ private:
         // The importer needs the exact VkFormat rather than a guess derived from
         // the layout, and unwrapping is how libplacebo reports it.
         VkFormat vk_format{};
-        (void)pl_vulkan_unwrap(vulkan_->gpu, target_, &vk_format, nullptr);
+        VkImageUsageFlags vk_usage{};
+        (void)pl_vulkan_unwrap(vulkan_->gpu, target_, &vk_format, &vk_usage);
 
         exported_.memory_fd = target_->shared_mem.handle.fd;
         exported_.render_completed_fd = render_completed_handle_.fd;
@@ -350,6 +496,7 @@ private:
         exported_.width = width_;
         exported_.height = height_;
         exported_.vk_format = static_cast<std::uint32_t>(vk_format);
+        exported_.vk_usage = static_cast<std::uint32_t>(vk_usage);
         exported_.valid = exported_.memory_fd >= 0 &&
             exported_.render_completed_fd >= 0 && exported_.available_fd >= 0;
     }
@@ -377,6 +524,9 @@ private:
 
     std::uint32_t width_{};
     std::uint32_t height_{};
+    // Declared before the libplacebo objects that borrow its VkDevice.
+    std::shared_ptr<LinuxVulkanDevice> shared_device_;
+    bool zero_copy_{};
     pl_log log_{};
     pl_vulkan vulkan_{};
     pl_renderer renderer_{};
@@ -396,9 +546,9 @@ private:
 
 std::unique_ptr<ILinuxPreviewRenderer> make_placebo_preview_renderer(
     std::uint32_t target_width, std::uint32_t target_height,
-    const std::uint8_t* device_uuid) {
+    const std::uint8_t* device_uuid, bool exportable) {
     return std::make_unique<PlaceboPreviewRenderer>(target_width, target_height,
-        device_uuid);
+        device_uuid, exportable);
 }
 
 } // namespace iPhoneMirror::media
