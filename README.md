@@ -5,27 +5,32 @@
 <h1 align="center">iPhoneMirror</h1>
 
 <p align="center">
-  Windows 上通过 USB 或 AirPlay 进行低延迟 iPhone 屏幕与系统声音采集。<br>
-  Low-latency USB and AirPlay iPhone mirroring for Windows.
+  Low-latency iPhone screen and system-audio mirroring for Windows.<br>
+  Direct USB capture and wireless AirPlay reception in one application.
 </p>
 
-<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
 > [!IMPORTANT]
-> **这是一个修改版（fork）：Linux 适配分支。**
+> **This is a modified version (fork): the Linux port branch.**
 >
-> 本仓库由 iPhoneMirror 上游项目派生并已被修改，修改自 2026-09-04 起持续进行。
-> 目标是把 USB 与 AirPlay 投屏链路适配到 Linux；上游 Windows 支持保持可编译，
-> 不做行为变更。
+> This repository is derived from the upstream iPhoneMirror project and has been
+> modified; changes are ongoing since 2026-09-04. The goal is to port the USB and
+> AirPlay mirroring paths to Linux while keeping upstream Windows support
+> compiling with no behavior changes.
 >
-> - 上游项目：<https://github.com/RayrenSX/iPhoneMirror>
-> - 派生基点：`3090cafd2edf46834123193473cc3a70561e4aec`（上游 v1.8.1，2026-08-30）
-> - 修改说明与进度：[docs/LINUX_PORT.md](docs/LINUX_PORT.md)
-> - 许可不变：GNU GPL v3.0 only。本分支新增代码同样以 GPL-3.0-only 发布。
+> - Upstream project: <https://github.com/RayrenSX/iPhoneMirror>
+> - Fork base: `3090cafd2edf46834123193473cc3a70561e4aec` (upstream v1.8.1, 2026-08-30)
+> - Modification notes and status: [docs/LINUX_PORT.md](docs/LINUX_PORT.md)
+> - License unchanged: GNU GPL v3.0 only. New code in this branch is also
+>   released under GPL-3.0-only.
 >
-> Linux 适配尚未完成，**当前分支不产出可用的 Linux 发布包**。下方原有说明描述的
-> 是上游 Windows 版本的能力，请以 `docs/LINUX_PORT.md` 的状态表为准。
-> 本分支与上游作者无关联，问题请勿提交到上游仓库。
+> This branch includes a Qt app for Linux that mirrors an iPhone or iPad over USB
+> or Wi-Fi and can control it. There is no packaged Linux release; build it from
+> source as described in [docs/LINUX_APP.md](docs/LINUX_APP.md). Unless stated
+> otherwise, the documentation below describes the upstream Windows version.
+> This fork is not affiliated with the upstream author; do not file its issues
+> upstream.
 
 <p align="center">
   <a href="https://github.com/RayrenSX/iPhoneMirror/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/RayrenSX/iPhoneMirror?include_prereleases&sort=semver"></a>
@@ -35,292 +40,299 @@
 </p>
 
 > [!IMPORTANT]
-> 当前是公开预览版。程序尚未进行商业 Authenticode 签名，Windows 可能显示
-> SmartScreen 或“未知发布者”提示。Apple Screen Capture 是私有协议，未来 iOS
-> 更新可能需要同步适配。
+> This is a public preview. The application is not commercially Authenticode
+> signed, so Windows may show SmartScreen or unknown-publisher warnings. Apple
+> Screen Capture is a private protocol and can change in future iOS versions.
 
 > [!NOTE]
-> **当前不支持 Windows ARM64。** 完整的 USB 投屏链路依赖仅提供 x64 二进制的
-> `libusb-win32 1.2.6.0`，其中包括 `libusb0.dll` 和 `libusb0.sys` 内核过滤驱动；
-> 无线接收端依赖的 AirPlayServer/FFmpeg 运行库目前也只有 x64 版本。Windows 11
-> ARM64 虽然可以模拟运行多数 x64 用户态程序，但不能把 x64 内核驱动当作 ARM64
-> 驱动加载。只发布“ARM64 无线精简版”会缺失本项目承诺的 USB 和驱动管理能力，
-> 因此官方构建继续限定为 Windows x64，也不把 ARM64 上的 x64 仿真运行视为受支持配置。
-> 只有在 USB 内核驱动、无线接收运行库及其验证链全部具备 ARM64 版本后，才会重新评估。
+> **Windows ARM64 is not supported.** The complete USB mirroring path depends on
+> x64-only `libusb-win32 1.2.6.0` binaries, including the `libusb0.dll` runtime
+> and `libusb0.sys` kernel filter driver. The bundled AirPlayServer/FFmpeg
+> receiver runtime is also available only as x64 binaries. Windows 11 ARM64 can
+> emulate many x64 user-mode applications, but it cannot load an x64 kernel
+> driver as an ARM64 driver. Shipping a wireless-only ARM64 edition would omit
+> the USB and driver-management capabilities promised by this project, so
+> official builds remain Windows x64 and x64 emulation on ARM64 is not treated
+> as a supported configuration. ARM64 will be reconsidered only when the USB
+> driver, wireless runtime, and their full verification chain are ARM64-ready.
 
-## 社区交流
+## Download
 
-欢迎加入 QQ 群，与其他用户交流使用体验、反馈问题、讨论功能建议。
+Download `iPhoneMirror-Setup-v*-x64.exe` from
+[Releases](https://github.com/RayrenSX/iPhoneMirror/releases). The bilingual
+Setup wizard supports a custom destination, defaults to
+`C:\Program Files\iPhoneMirror`, creates Start menu entries, and offers an
+optional desktop shortcut. For portable use, download
+`iPhoneMirror-v*-win-x64.zip`, extract it completely, and run
+`iPhoneMirror.exe`. If Windows reports **Bad Image** or `0xc0e90002` for a
+wireless DLL, use Setup. If portable use is required, open the downloaded
+ZIP's Properties, select **Unblock**, and extract it again; unblocking one
+already-extracted DLL is not sufficient.
 
-QQ群号：**1050045279**
+Both packages are self-contained and include the standalone
+`iPhoneMirror.Driver.exe` driver manager. They do not require a separate .NET
+Desktop Runtime or driver-tool download. Verify downloads against the
+`SHA256SUMS.txt` asset from the same Release.
 
-## 项目描述
+By default the app checks GitHub Releases after startup. When an update is
+available, it shows the version, publication date, and Markdown release notes;
+**Update now** downloads, verifies, and launches the in-place upgrade, then
+restarts the app. The About page also provides manual checks, stable/Beta
+channel controls, and automatic downloads. App themes are configured under App
+preferences in the main window. Network failures and timeouts never block normal
+startup.
 
-iPhoneMirror 是一个面向 Windows 10/11 x64 的本地 iPhone/iPad 投屏与蓝牙反向控制工具，目标是
-在不依赖云端中转的情况下，将 USB 有线采集和局域网 AirPlay 接收统一到同一套
-预览、音频、截图、独立窗口、OBS 和多设备会话能力中。
+The [complete user guide (Chinese)](docs/USER_GUIDE.md) covers every main interface and workflow.
 
-项目分为三个清晰边界：C++ 核心负责 Apple 私有 USB 协议、QuickTime/CoreMedia
-解析、H.264 解码、D3D11 渲染和 WASAPI 音频；WPF 主程序负责设备列表、会话控制
-和用户界面；独立无线宿主负责 AirPlay 协议与解码，并通过有界命名管道传递媒体帧。
-驱动安装、修复和卸载由单独的 `iPhoneMirror.Driver.exe` 负责，主程序只读检查
-有线设备状态，不在投屏进程中修改系统驱动。
+The computer still needs either Apple Devices from Microsoft Store or the
+desktop iTunes package containing Apple Mobile Device Support. Wireless
+discovery uses the DNS-SD support built into Windows 10/11; no Bonjour service
+or administrator access is required.
+
+The driver manager now installs missing Apple USB support automatically. It
+prefers the pinned Apple Devices Microsoft Store product through `winget`, then
+falls back to Apple's signed desktop iTunes package from Apple's official HTTPS
+download. Apple binaries are not redistributed by iPhoneMirror.
+
+## Project description
+
+iPhoneMirror is a local Windows 10/11 x64 iPhone/iPad mirroring tool. It keeps
+wired USB capture and local-network AirPlay reception behind one session,
+preview, audio, screenshot, detached-window, OBS and multi-device workflow,
+without cloud relay.
+
+The project has three explicit boundaries: the C++ core owns Apple's private
+USB protocol, QuickTime/CoreMedia parsing, H.264 decoding, D3D11 rendering and
+WASAPI audio; the WPF app owns device discovery, session control and UI; and an
+isolated wireless host owns AirPlay protocol and decode, sending bounded media
+frames over a named pipe. Driver installation, repair and removal belong to the
+standalone `iPhoneMirror.Driver.exe`; the main app only reads wired-driver
+state and never mutates system drivers inside the capture process.
 
 > [!TIP]
-> 从安装驱动到 USB、AirPlay、多设备、独立窗口和 OBS 的完整步骤，请阅读
-> [完整使用教程](docs/USER_GUIDE.md)。
+> See the [complete user guide](docs/USER_GUIDE.md) for driver setup,
+> USB, AirPlay, multi-device previews, OBS, logs and advanced settings.
 
-## 核心亮点
+## Highlights
 
-### 按真实 iPhone/iPad 外形适配
+### Device-specific iPhone and iPad presentation
 
-iPhoneMirror 不给所有设备套用同一个通用圆角。程序会根据 Apple `ProductType`
-识别 iPhone X、刘海屏、mini、标准/Max、Dynamic Island，以及 iPad Pro、Air、mini
-和全面屏基础款等机型族，为每台设备匹配独立的屏幕圆角、曲线和裁切配置。带 Home 键
-或已知直角屏设备保持直角；未知新设备会根据画面比例保守回退，避免把 iPad 误裁成手机。
+iPhoneMirror does not put every device inside the same generic rounded
+rectangle. It resolves Apple's `ProductType` into visual profiles for iPhone X,
+notched phones, mini, standard/Max, Dynamic Island, iPad Pro, Air, mini and
+all-screen base iPads. Known Home-button and rectangular displays stay
+rectangular. Unknown future devices use a conservative geometry fallback so an
+iPad is not clipped with a phone-shaped curve.
 
-这套适配同时作用于原生渲染和独立窗口轮廓。拖动、等比例缩放、横竖屏切换和全屏时，
-窗口仍保持对应设备的视觉形状；用户也可以通过右键菜单手动去除或恢复圆角。
-圆角参数属于基于公开外观和画面比例的视觉拟合，并非 Apple 公布的工业尺寸数据。
+The profile affects both native rendering and the detached-window outline.
+Resizing, orientation changes and full-screen transitions preserve the visual
+shape of that device, while the context menu still allows the user to remove or
+restore corners manually.
+Corner parameters are visual fits based on public device appearance and frame
+geometry, not Apple-published industrial measurements.
 
-### 双通道、多设备和本地原生渲染
+### Unified transport, native rendering and multiple devices
 
-- USB 私有 Screen Capture 与局域网 AirPlay 使用同一套设备、预览、声音和 OBS 工作流；
-- 每台设备拥有独立会话和独立窗口，可同时运行，不必切换时停止上一台；
-- 设备卡片支持长按拖动排序，无线设备刚连接时只自动切换一次；
-- H.264/CoreMedia 与 AirPlay 媒体在本机解码，通过 D3D11/DirectComposition 原生显示；
-- 媒体不经过 iPhoneMirror 云端中转，USB 场景不依赖网络；
-- 干净的独立窗口可直接用于 OBS，截图直接读取解码帧，不包含软件 UI。
-- 可选 BLE HID 鼠标/键盘控制：配合 iOS 辅助触控，无需在手机安装 App 或越狱；
+- USB Screen Capture and local-network AirPlay share one device, preview, audio and OBS workflow.
+- Each phone has its own session and detached window; multiple devices can keep running together.
+- Device cards support press-and-hold reordering, and a new wireless sender auto-selects only once.
+- H.264/CoreMedia and AirPlay media are decoded locally and presented through D3D11/DirectComposition.
+- Media does not pass through an iPhoneMirror cloud relay, and USB capture does not depend on the network.
+- Clean detached windows are ready for OBS, while screenshots read the decoded frame without application UI.
+- Optional BLE HID mouse/keyboard control through iOS AssistiveTouch, with no phone-side app or jailbreak required.
 
-## 界面预览
+### Compared with common mirroring tools
 
-![主界面与投屏设置](docs/images/user-guide/settings-workspace1.png)
-
-### 与常见投屏方案的区别
-
-| 对比维度 | iPhoneMirror | 常见通用方案 |
+| Dimension | iPhoneMirror | Common general-purpose approach |
 |---|---|---|
-| 连接方式 | USB 与 AirPlay 统一 | 通常只提供一种连接，或分成两个程序 |
-| 设备外形 | 按 iPhone/iPad 机型族匹配圆角与曲线 | 统一圆角、矩形窗口或额外黑边 |
-| 多设备 | 独立会话、独立窗口、排序与同时投屏 | 多数围绕单设备切换设计 |
-| 有线兼容 | A 演示、B AirPlay 实验、C 爱思模式按设备选择 | 通常使用固定协议参数 |
-| OBS | 无 UI 的原生独立窗口 | 经常需要裁掉控制面板或捕获桌面 |
-| 驱动 | 独立管理器按设备检查、修复和卸载 | 驱动操作常混在主程序内，诊断信息较少 |
-| 数据路径 | 本机/局域网处理，无项目云端中继 | 部分方案要求登录、联网或云服务 |
+| Connections | USB and AirPlay in one workflow | One transport, or separate wired and wireless apps |
+| Device shape | Per-family iPhone/iPad curves and corners | One generic radius, rectangle or extra black framing |
+| Multiple devices | Independent sessions, windows, ordering and simultaneous preview | Primarily single-device switching |
+| Wired compatibility | Per-device Demo, experimental AirPlay and Aisi modes | Fixed negotiation parameters |
+| OBS | Clean native detached window | Crop the control UI or capture the desktop |
+| Drivers | Separate per-device install, repair, removal and logs | Driver changes hidden inside the main application |
+| Data path | Local PC/LAN processing with no project cloud relay | Some products require accounts or online services |
 
-iPhoneMirror 的蓝牙控制受 iOS 辅助触控和 Windows 蓝牙外设模式限制，不能注入多指触控；
-项目也没有内建视频编辑器。Apple 私有协议和兼容 AirPlay 实现可能随未来 iOS 更新而需要适配。
+iPhoneMirror's optional Bluetooth control uses BLE HID plus iOS AssistiveTouch;
+it is limited to pointer-style input and cannot inject multi-touch events. The
+project has no integrated video editor. Apple's private protocol and compatible
+AirPlay implementation may require updates for future iOS releases.
 
-## 下载
+## Features
 
-前往 [Releases](https://github.com/RayrenSX/iPhoneMirror/releases)，优先下载
-`iPhoneMirror-Setup-v*-x64.exe`。安装向导支持简体中文、繁体中文（香港）和 English，可选择安装目录，
-默认安装到 `C:\Program Files\iPhoneMirror`，并创建开始菜单入口；桌面快捷方式为可选项。
-需要免安装版本时，也可以下载 `iPhoneMirror-v*-win-x64.zip`，完整解压后运行
-`iPhoneMirror.exe`。若 Windows 对 ZIP 版无线 DLL 报“损坏的映像”或错误
-`0xc0e90002`，请改用 Setup；必须使用 ZIP 时，先在下载文件的“属性”中勾选
-“解除锁定”，再重新解压，不能只处理已解压出的单个 DLL。
-
-两种发布包都自带 .NET 运行时和独立的 `iPhoneMirror.Driver.exe` 驱动管理器，
-无需另装 .NET Desktop Runtime 或单独下载驱动工具。可使用同一 Release 中的
-`SHA256SUMS.txt` 验证下载文件完整性。
-
-程序默认在启动后后台检查 GitHub Release。发现更新时会显示版本、发布日期和 Markdown
-更新说明；点击“立即更新”即可下载、校验并启动覆盖安装，完成后自动重新打开程序。
-“关于”页面可手动检查更新，并可分别控制启动检查、自动下载和正式版/Beta 提醒；
-应用主题在主界面的“设置 → 应用设置”中设置。
-网络不可用或检查超时不会影响正常启动。
-
-完整操作说明见 [使用教程](docs/USER_GUIDE.md)。
-
-目标电脑仍需要以下任一 Apple 官方组件：
-
-- Microsoft Store 版 **Apple Devices**；或
-- 含 Apple Mobile Device Support 的 iTunes 桌面版。
-
-无线发现使用 Windows 10/11 自带的 DNS-SD，不安装系统服务、不需要管理员权限，
-也不会修改防火墙规则。
-
-## 能做什么
-
-| 功能 | 当前实现 |
+| Area | Implementation |
 |---|---|
-| 有线投屏 | USB 直连；按设备选择演示、AirPlay 实验或爱思兼容模式 |
-| 无线投屏 | 本地网络 AirPlay，直接接入主预览和全部输出功能 |
-| 视频 | CoreMedia/AVCC H.264、Media Foundation 低延迟解码 |
-| 渲染 | D3D11/DirectComposition 原生预览，减少 WPF 拷贝与撕裂 |
-| 音频 | USB 48 kHz PCM 与 AirPlay PCM，WASAPI 播放、静音与音量控制 |
-| 设备 | iPhone/iPad、UDID、ProductType、系统版本、信任状态、稳定多设备切换 |
-| 画面 | 原生/1080p/720p/540p 本地渲染上限，24/30/60/120 FPS 上限 |
-| 预览 | 主窗口、无标题独立窗口、全屏、横竖屏、等比例缩放、按型号匹配屏幕圆角 |
-| OBS | 独立窗口可直接使用 Window Capture，无重复的专用窗口入口 |
-| 工具 | 截图、强制刷新、快捷键、实时日志、简体中文、繁体中文（香港）和英文界面 |
-| 驱动 | 有线开始投屏前按当前设备严格检查；异常时打开独立驱动管理器 |
+| Wired capture | Direct USB with per-device Demo, experimental AirPlay, and Aisi-compatible modes |
+| Wireless capture | Local-network AirPlay integrated with the main preview and every output feature |
+| Video | CoreMedia/AVCC H.264 and low-latency Media Foundation decode |
+| Rendering | Native D3D11/DirectComposition preview |
+| Audio | USB 48 kHz PCM and AirPlay PCM with WASAPI playback, mute and volume |
+| Devices | iPhone/iPad metadata, trust status, stable refresh and safe switching |
+| Quality | Native/1080p/720p/540p local limits and 24/30/60/120 FPS limits |
+| Preview | Main, detached, full-screen, rotation, aspect lock and device-aware corners |
+| OBS | Stable-title dedicated window for Window Capture |
+| Tools | Screenshot, force refresh, shortcuts, live logs, Simplified Chinese, Traditional Chinese (Hong Kong), and English UI |
+| Driver | Strict per-device check before wired capture; opens the standalone driver manager on failure |
 
-分辨率和 FPS 选项只限制本地渲染，不会降低 USB 上传输的原始画面质量。
+Resolution and FPS options cap local presentation only; they do not reduce the
+original USB stream quality.
 
-有线设备默认使用 **A 演示模式（推荐）**：发送 `Valeria=true` 和原生 `DisplaySize`，完整镜像手机
-画面，但状态栏日期、时间和电量会显示 Apple 演示值。**B AirPlay（实验）** 使用
-原生尺寸和横竖屏自适应，允许视频 App 切换到外接播放，但可能裁切或显示不全。
-**C 爱思模式** 固定为 1565×1565，兼容性更可控，但会限制源画面清晰度。每种模式
-右侧的感叹号会显示完整优缺点；选择只作用于当前有线设备。
+USB devices default to **A Demo (recommended)**, which advertises
+`Valeria=true` with the native `DisplaySize` and preserves complete phone framing, but locks status-bar date,
+time, and battery to Apple's demo values. **B AirPlay (experimental)** uses
+native dimensions and adaptive orientation so video apps can use external
+playback, with possible cropping or incomplete framing. **C Aisi mode** fixes
+the target at 1565×1565 for predictable negotiation at the cost of source
+clarity. The exclamation button beside each mode shows its full tradeoffs, and
+the selection applies only to the current USB device.
 
-## 快速开始
+## Quick start
 
-1. 运行 Release 中的 Setup 安装程序并从开始菜单启动 iPhoneMirror；使用 ZIP 版时，
-   完整解压后运行 `iPhoneMirror.exe`。
-2. 使用数据线连接 iPhone 或 iPad，保持解锁，并在设备上选择“信任此电脑”。
-3. 点击左侧“驱动”，为目标设备执行一键安装；工具会按需补齐 Apple USB
-   支持和采集过滤驱动。
-4. 点击左侧“投屏来源”选择设备，再点击顶部“开始投屏”。如果当前有线设备的驱动缺失或异常，主程序
-   会取消本次启动并自动打开驱动管理器。
+1. Run the Release Setup and launch iPhoneMirror from the Start menu. For the
+   portable package, extract the ZIP completely and run `iPhoneMirror.exe`.
+2. Connect the iPhone or iPad over USB, unlock it and choose **Trust This Computer**.
+3. Click **Driver manager** in the top bar and run one-click installation for the
+   target device. The tool installs missing Apple USB support and the capture
+   filter as needed.
+4. Select the phone and click **Start Mirroring**. If the selected wired device
+   has a missing or invalid driver, the app cancels that start attempt and opens
+   the driver manager automatically.
 
-切换到另一台设备时，程序会先向上一台设备发送 QuickTime 结束控制并恢复普通
-USB 配置；关闭主窗口也会执行同一清理流程。
+Selecting another device first sends the QuickTime stop controls to the prior
+session and restores its normal USB configuration. Closing the main window runs
+the same cleanup path.
 
 > [!WARNING]
-> 不要使用 Zadig 把 Apple 父设备替换为 WinUSB/libusb。iPhoneMirror 只在目标
-> Apple `usbccgp` 设备实例上检测 `libusb0` UpperFilter。主程序只携带启动所需的
-> `libusb0.dll` 用户态运行库，不会自行安装或启用内核过滤驱动。
-> 驱动变更请交给独立驱动工具完成。
+> Do not use Zadig to replace the Apple parent driver with WinUSB/libusb.
+> iPhoneMirror only bundles the `libusb0.dll` user-mode runtime required to
+> start the application. It does not install or enable the kernel capture
+> filter; use the separate driver utility for any `libusb0` UpperFilter changes.
 
-## 有线驱动管理
+## Wired driver management
 
-`iPhoneMirror.exe` 只读取驱动状态，所有安装、修复和卸载均由同目录中的独立
-`iPhoneMirror.Driver.exe` 完成。主窗口左侧的“驱动”入口可以随时打开该工具；
-已经打开时会激活现有窗口，不会重复启动同一个成品路径。
+`iPhoneMirror.exe` only reads driver state. Installation, repair and removal are
+performed by the standalone `iPhoneMirror.Driver.exe` in the same directory.
+The **Driver manager** button in the top bar opens it at any time; if that exact
+tool is already running, the existing window is activated.
 
-用户点击有线设备的“开始投屏”时，主程序会针对当前选择的设备检查：
+When **Start Mirroring** is clicked for a wired device, the app verifies the
+currently selected phone before creating a capture session:
 
-- Apple USB 父设备是否仍为 `usbccgp`；
-- 当前设备是否登记 `libusb0` UpperFilter；
-- `libusb0.sys` 文件和服务是否正常；
-- `libusb0` 是否能够按当前设备序列号完成精确枚举。
+- the Apple USB parent still uses `usbccgp`;
+- the device has the `libusb0` UpperFilter;
+- the `libusb0.sys` file and service are healthy; and
+- `libusb0` can enumerate the exact device serial.
 
-任一检查失败都会停止本次有线投屏启动，并自动打开驱动管理器。修复完成并按提示
-重新插拔设备后，再回到主程序点击“开始投屏”。驱动管理器界面日志位于
-`%LOCALAPPDATA%\iPhoneMirror.Driver\Logs\driver-ui.log`，管理员操作日志位于
-`%ProgramData%\iPhoneMirror.Driver`。
+Any failure blocks that wired start attempt and opens the driver manager. After
+repairing the driver and reconnecting the device when prompted, return to the
+main app and click **Start Mirroring** again. UI logs are stored at
+`%LOCALAPPDATA%\iPhoneMirror.Driver\Logs\driver-ui.log`; elevated operation logs
+are stored under `%ProgramData%\iPhoneMirror.Driver`.
 
-如果电脑完全没有 Apple USB 支持，驱动管理器会优先通过 `winget` 从 Microsoft Store
-安装固定产品 ID 的 Apple Devices；Store 不可用时，再从 Apple 官方 HTTPS 下载并验证
-Apple 签名的桌面版 iTunes 安装包。项目不会重新分发 Apple 专有二进制文件。完整驱动
-依赖清单见 [`docs/DRIVER_DEPENDENCIES.md`](docs/DRIVER_DEPENDENCIES.md)。
+The complete bundled/external driver inventory is documented in
+[`docs/DRIVER_DEPENDENCIES.md`](docs/DRIVER_DEPENDENCIES.md).
 
-## 诊断日志
+## Diagnostic logs
 
-主程序会把托管界面与业务错误写入
-`%LOCALAPPDATA%\iPhoneMirror\Logs\application.log`，把 USB、解码和渲染核心日志写入
-同目录的 `capture.log`。启动失败会额外写入 `startup.log`；一键更新启动安装程序时会
-生成 `installer-update-时间.log`。如果 LocalAppData 暂时不可写，关键托管错误会回退到
-`%TEMP%\iPhoneMirror-fallback.log`。
+The main app writes managed UI and workflow errors to
+`%LOCALAPPDATA%\iPhoneMirror\Logs\application.log`. USB, decoder, and rendering
+core diagnostics are stored beside it in `capture.log`. Startup failures also
+write `startup.log`, and one-click updates create timestamped
+`installer-update-*.log` files. If LocalAppData is temporarily unavailable,
+critical managed errors fall back to `%TEMP%\iPhoneMirror-fallback.log`.
 
-“关于 → 诊断”可以直接打开日志目录或立即清理日志和已下载的更新缓存。程序也会自动
-轮转日志，清理超过 14 天的旧文件，并将主日志目录总量限制在 64 MB。清理时正在使用的
-文件会安全跳过，不会中断投屏。
+Use **About → Diagnostics** to open the log folder or clean logs and downloaded
+update packages immediately. Logs rotate automatically, files older than 14
+days are removed, and the main log directory is capped at 64 MB. Files that are
+currently in use are skipped without interrupting mirroring.
 
 > [!NOTE]
-> 以上自动检查只针对 USB 有线设备。无线 AirPlay 来源不会读取或要求 `libusb0`，
-> 也不会因为驱动状态自动打开驱动管理器。
+> This automatic check applies only to wired USB devices. Wireless AirPlay
+> sources neither require nor inspect `libusb0`, and never open the driver
+> manager because of driver state.
 
-## 无线 AirPlay
+## Wireless AirPlay
 
-AirPlay 接收服务随主程序自动启动，不需要点击“开始投屏”才能被 iPhone 发现。
-未连接时，左侧不会显示一个空的 AirPlay 设备；连接成功后才创建无线设备卡片，
-并只在刚连接时自动切换一次。
+The AirPlay receiver starts with the main application. The user does not need
+to click **Start Mirroring** before the receiver appears on an iPhone. No empty
+AirPlay source is shown in the left device list; a wireless card is created
+after a sender connects and is auto-selected once at connection time.
 
-1. 将 Windows 电脑与 iPhone/iPad 连接到同一可信局域网。
-2. 点击左侧“设置”，在“无线 AirPlay”区域设置接收端名称和连接分辨率。
-3. 选择最高 5120×2880 60 fps、1080p 60 fps（默认）、720p 30 fps 或 540p 30 fps。
-4. 点击“应用”。名称和分辨率修改会在同一个统一弹窗中汇总。
-5. 在 iOS 控制中心打开“屏幕镜像”，选择设置好的接收端名称。
-6. 连接后可使用右上角“停止投屏”结束当前无线会话；接收服务继续常驻。
+1. Connect the Windows computer and iPhone/iPad to the same private network.
+2. Configure the receiver name and advertised connection profile in the
+   **Wireless AirPlay** section.
+3. Choose maximum 5120x2880 at 60 fps, default 1080p at 60 fps, 720p at 30 fps,
+   or 540p at 30 fps.
+4. Click **Apply**. Name and resolution changes are summarized in one dialog.
+5. Open Screen Mirroring in iOS Control Center and select the configured name.
+6. Use **Stop Mirroring** for a connected wireless session; the receiver keeps running.
 
-无线选项卡不显示有线的本地分辨率/FPS 上限。无线清晰度需要在连接前通过 AirPlay
-广播规格声明；修改名称或规格会重启接收端，并断开当前所有无线会话，随后需要在手机上
-重新选择接收端。无线屏幕镜像仍可使用主预览、音量、截图、独立窗口、全屏、多窗口和 OBS。
+Wireless tabs do not show the wired local resolution/FPS caps. AirPlay quality
+must be advertised before connection. Applying a new name or profile restarts
+the receiver, disconnects all current wireless sessions, and requires the phone
+to select the receiver again. Wireless screen-mirroring sessions still support
+volume, screenshots, detached/full-screen windows, simultaneous previews and OBS.
 
-当前实现没有固定的无线设备数量上限；实际同时连接数量取决于 CPU/GPU、内存和局域网带宽。
+There is no fixed application-level wireless device count; practical capacity
+depends on CPU/GPU resources, memory and local-network bandwidth.
 
-## AirPlay 音乐投放
+During the AirPlay `SETUP` handshake, the receiver reads the sender's
+`deviceID`, `model` (Apple ProductType such as `iPhone9,1`) and `osVersion`
+from the binary plist. The values cross the versioned named-pipe IPC as a
+`DeviceInfo` message and are shown in the selected-device panel. Known
+ProductTypes are rendered as a human-readable model while retaining the raw
+identifier in parentheses; unknown identifiers are shown unchanged.
 
-无需启动“屏幕镜像”，也可以只把 iPhone/iPad 的音乐通过 AirPlay 播放到 Windows：
+## AirPlay music casting
 
-1. 保持电脑与 iPhone/iPad 位于同一可信局域网，并启动 iPhoneMirror。
-2. 在音乐 App 或控制中心“正在播放”面板中点击 AirPlay 音频按钮。
-3. 选择与屏幕镜像相同的接收端名称。
-4. 连接后程序会自动创建无线来源并播放 PCM 音频；可在主界面调节音量、静音或停止投放。
+An iPhone or iPad can send music to Windows without starting Screen Mirroring:
 
-纯音乐会话不传输视频。主预览会显示“AirPlay 音乐”状态，截图、独立预览和全屏等视频工具
-会暂时禁用；如果发送端随后开始屏幕镜像，视频到达后这些工具会自动恢复。
+1. Keep the computer and iPhone/iPad on the same private network and start iPhoneMirror.
+2. Tap the AirPlay audio button in a music app or the Control Center Now Playing panel.
+3. Select the same receiver name used for Screen Mirroring.
+4. iPhoneMirror creates a wireless source automatically and plays the PCM audio. Use
+   the main audio controls to change volume, mute playback, or stop the session.
 
-## 视频应用投屏
+An audio-only session carries no video. The preview shows an **AirPlay Music** state,
+and screenshot, detached-preview and full-screen tools remain disabled until the sender
+starts delivering video.
 
-“视频应用投屏”与“无线 AirPlay 屏幕镜像”共用同一个网络接收端，避免 iOS 因设备身份、
-配对信息或服务端口不一致而隐藏设备。程序会按请求类型分流：屏幕镜像帧进入原预览，视频
-App 发送的播放地址进入主窗口内的专用播放界面，两条播放逻辑互不混用。
+## Third-party dependencies and licensing
 
-1. 保持电脑和 iPhone/iPad 位于同一可信局域网，并启动 iPhoneMirror。
-2. 在支持 AirPlay 的视频 App 内点击投屏按钮。
-3. 在视频 App 中选择与“屏幕镜像”相同的 AirPlay 接收端；程序会按视频播放请求切换到主窗口内的专用播放界面，不会把它当作屏幕镜像。
-4. 关闭播放界面或在手机端停止投放即可结束，原有屏幕镜像会话不受影响。
-
-部分 App 使用 DRM、登录态或私有播放协议，可能不会向第三方接收端提供可播放地址。
-
-## 第三方依赖与许可证
-
-| 依赖 | 用途 | 许可证/来源 |
+| Dependency | Purpose | License/source |
 |---|---|---|
-| .NET 10、WPF、Windows SDK | 主界面、Windows API 和发布运行时 | Microsoft 官方运行时 |
-| libusb 1.0.29 | 可选的 USB 传输兼容层 | LGPL-2.1-or-later，见 `third_party/libusb/` |
-| libusb-win32 1.2.6.0 | 独立驱动管理器的 `libusb0` 过滤驱动 | LGPL-3.0 及上游许可证，见 `src/DriverInstaller/Assets/` |
-| AirPlayServer 1.1.2 | 无线 AirPlay 接收、FairPlay/视频/音频解码 | GPL-3.0、LGPL-2.1-or-later 及上游许可证，见 `third_party/airplay-server/` |
-| FFmpeg 4.4.2 runtime | AirPlay 视频/音频解码依赖 | LGPL-2.1-or-later，随 AirPlayServer 发行物提供 |
-| quicktime_video_hack fixtures | QuickTime 协议回归测试向量 | MIT，仅用于 `src/Core/tests/fixtures/` |
+| .NET 10, WPF, Windows SDK | UI, Windows APIs and publishing runtime | Microsoft official runtime |
+| libusb 1.0.29 | Optional USB transport compatibility layer | LGPL-2.1-or-later, `third_party/libusb/` |
+| libusb-win32 1.2.6.0 | `libusb0` filter driver used by the standalone manager | LGPL-3.0 and upstream terms, `src/DriverInstaller/Assets/` |
+| AirPlayServer 1.1.2 | Wireless AirPlay, FairPlay, video and audio decode | GPL-3.0, LGPL-2.1-or-later and upstream terms, `third_party/airplay-server/` |
+| FFmpeg 4.4.2 runtime | AirPlay video/audio decode dependency | LGPL-2.1-or-later, distributed with AirPlayServer |
+| quicktime_video_hack fixtures | QuickTime protocol regression vectors | MIT, test fixtures only |
 
-Apple Devices、Apple Mobile Device Support、iTunes 和 Windows 系统组件均不是本项目
-重新分发的第三方软件。完整版权、来源、版本、哈希和许可证说明见
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 与 AirPlayServer 的 `SOURCE.md`。
+Apple Devices, Apple Mobile Device Support, iTunes and Windows system
+components are external prerequisites and are not redistributed by this
+project. See [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and the
+AirPlayServer `SOURCE.md` for copyright, source, version, hash and license
+details.
 
 ## OBS
 
-1. 在 iPhoneMirror 中打开“独立窗口”。
-2. OBS → 来源 → 窗口采集。
-3. 选择标题包含 `iPhoneMirror` 和目标设备名称的独立窗口。
-4. Windows 11 推荐使用 Windows Graphics Capture。
+Open the detached preview for either USB or AirPlay and select its iPhoneMirror
+window in OBS Window Capture. Windows Graphics Capture is recommended on
+Windows 11. See [OBS_OUTPUT.md](docs/OBS_OUTPUT.md).
 
-OBS 30.1+ 还可以通过“应用程序音频捕获”选择 `iPhoneMirror.exe`。更多说明见
-[OBS 输出文档](docs/OBS_OUTPUT.md)。
+## Verified devices
 
-## 快捷键
-
-| 快捷键 | 操作 |
-|---|---|
-| `F11` / `Esc` | 进入/退出全屏 |
-| `F5` | 刷新设备 |
-| `Ctrl+R` | 强制重绘 |
-| `Ctrl+Shift+P` | 打开独立预览 |
-| `Ctrl+L` | 显示/隐藏实时日志 |
-| `Ctrl+M` | 静音/恢复 |
-| `Ctrl+S` | 截图 |
-
-## 已验证设备
-
-| ProductType / iOS | 原生画面 | 真机结果 |
+| ProductType / iOS | Native frame | Measured result |
 |---|---:|---|
-| `iPhone18,3` / iOS 26.5.2 | 1206×2622 | 约 58.6 FPS，常规解码 3–5 ms，48 kHz 双声道 PCM |
-| `iPhone13,1` / iOS 18.7.8 | 1082×2340 | 约 58.9 FPS，常规解码 3–6 ms，48 kHz 双声道 PCM |
+| `iPhone18,3` / iOS 26.5.2 | 1206×2622 | ~58.6 FPS, typical decode 3–5 ms, 48 kHz stereo PCM |
+| `iPhone13,1` / iOS 18.7.8 | 1082×2340 | ~58.9 FPS, typical decode 3–6 ms, 48 kHz stereo PCM |
 
-这些结果仅表示上述实机组合已验证，不构成对所有 iPhone/iOS 版本的兼容性保证。
+These are tested combinations, not a guarantee for every iPhone or iOS build.
 
-## 从源码构建
+## Build from source
 
-要求：
-
-- Windows 10/11 x64
-- Visual Studio 2026 Build Tools：MSVC、Windows SDK、CMake
-- .NET 10 SDK 与 Windows Desktop 工作负载
+Requirements: Windows 10/11 x64, Visual Studio 2026 Build Tools with MSVC,
+Windows SDK and CMake, plus the .NET 10 SDK with Windows Desktop support.
 
 ```powershell
 git clone https://github.com/RayrenSX/iPhoneMirror.git
@@ -328,7 +340,8 @@ cd iPhoneMirror
 ./build.ps1 -Configuration Release
 ```
 
-脚本会构建 C++20 核心、运行协议测试并发布自包含 WPF 应用：
+The script builds the C++20 core, runs protocol tests and publishes the
+self-contained WPF application under `outputs/iPhoneMirror`, including:
 
 ```text
 outputs/iPhoneMirror/iPhoneMirror.exe
@@ -340,87 +353,88 @@ outputs/iPhoneMirror/tools/ffmpeg/ffmpeg.exe
 outputs/iPhoneMirror/Wireless/iPhoneMirror.WirelessHost.exe
 ```
 
-`outputs/iPhoneMirror` 是内置 .NET/WPF 依赖的单文件便携版。安装器使用
-`outputs/iPhoneMirror.Installer`，主程序和驱动管理器共享外置运行时 DLL，
-从而减少安装包下载体积。
+`outputs/iPhoneMirror` is the portable build with .NET/WPF dependencies bundled
+inside its executables. The installer uses `outputs/iPhoneMirror.Installer`,
+where the app and driver manager share external runtime DLLs to reduce download
+size.
 
-默认构建内置 FFmpeg 8 媒体输出运行时，录制及 RTMP/SRT/WHIP 推流可以
-开箱即用。仅在明确需要最小体积、并接受依赖系统 FFmpeg 时生成精简版：
+The default build bundles the FFmpeg 8 media-output runtime so recording and
+RTMP/SRT/WHIP streaming work out of the box. Build the compact edition only
+when minimum size is required and a system FFmpeg dependency is acceptable:
 
 ```powershell
 .\build.ps1 -Configuration Release -OmitMediaOutputRuntime
 ```
 
-发布精简版资产时，同样向发布脚本传入 `-OmitMediaOutputRuntime`。
+Pass `-OmitMediaOutputRuntime` to the release packaging script as well when
+publishing the compact edition.
 
-生成完整 Release 资产（Setup、ZIP、SHA256 清单和 SBOM）：
+Build all Release assets (Setup, ZIP, checksums, and SBOM):
 
 ```powershell
 ./scripts/package_release.ps1 -Version 1.6.8 -GenerateSbom
 ```
 
-正式生成待上传资产时传入 `-UpdateReleaseManifest`，发布脚本会同步
-`updates/releases.json` 中对应版本的文件大小和 SHA256，确保 GitHub API
-不可用时备用更新源仍能完成校验。普通本地打包默认不修改在线发布清单。
+Pass `-UpdateReleaseManifest` when producing the assets that will be uploaded.
+The release script then synchronizes sizes and SHA256 digests for the matching
+entry in `updates/releases.json`, keeping the fallback update endpoint valid.
+Ordinary local package builds do not modify the published release manifest.
 
-Inno Setup 6.7.3 及其简体中文、繁体中文翻译会按固定 SHA256 下载到 `work/tools`，无需全局安装。
+The script downloads hash-pinned Inno Setup 6.7.3 and its Simplified and
+Traditional Chinese translations into `work/tools`; no global Inno Setup
+installation is required.
 
-只构建并运行核心测试：
-
-```powershell
-./build.ps1 -Configuration Debug -NoPublish
-```
-
-## 架构
+## Architecture
 
 ```text
 iPhone/iPad
   ├─ USB / QuickTime ─► H.264 / PCM decode ─┐
   └─ AirPlay ─► WirelessHost ─► I420 / PCM ─┤
                                              └─► native session
-                                                  ├─► D3D11 main/detached/fullscreen preview
-                                                  ├─► screenshot
-                                                  ├─► WASAPI audio
-                                                  └─► OBS Window Capture
+                                                  ├─► D3D11 previews
+                                                  ├─► screenshot / OBS
+                                                  └─► WASAPI audio
 ```
 
-- [协议说明](docs/PROTOCOL.md)
-- [软件架构](docs/ARCHITECTURE.md)
-- [D3D11 渲染](docs/D3D11_RENDERING.md)
-- [设备圆角配置](docs/DEVICE_CORNER_PROFILES.md)
-- [音频输出](docs/WASAPI_AUDIO.md)
-- [后续升级计划](docs/ROADMAP.md)
+See [protocol](docs/PROTOCOL.md), [architecture](docs/ARCHITECTURE.md),
+[D3D11 rendering](docs/D3D11_RENDERING.md),
+[device corner profiles](docs/DEVICE_CORNER_PROFILES.md) and
+[WASAPI audio](docs/WASAPI_AUDIO.md) documentation. Planned work is tracked in
+the [upgrade roadmap](docs/ROADMAP.md); roadmap items are not implemented features.
 
-## 当前限制
+## Current limitations
 
-- 内建录制与 RTMP、SRT、WebRTC/WHIP 推流在 PCM 音频可用时会同时输出画面和声音；音频暂不可用时仍可立即输出纯视频。MP4、RTMP 和 SRT 使用 AAC，WHIP 使用 Opus。
-- 主程序尚未商业签名。
-- 外部采集驱动的干净 Win10/Win11 安装矩阵仍需更广泛验证。
-- QuickTime Screen Capture 并非 Apple 公开、稳定的第三方 API。
-- AirPlay 兼容实现并非 Apple 官方接口，未来 iOS 更新可能需要适配。
-- 蓝牙反向控制依赖适配器的 BLE 外设模式和 iOS 辅助触控，只提供指针级单指操作。
+- Built-in recording and RTMP, SRT, and WebRTC/WHIP output include mirrored PCM audio when available and start immediately as video-only output otherwise; MP4, RTMP, and SRT encode AAC while WHIP encodes Opus.
+- The app is not commercially code-signed.
+- The external driver installation matrix needs broader testing.
+- Apple does not publish Screen Capture as a stable third-party API.
+- AirPlay compatibility is unofficial and can change with future iOS releases.
+- Bluetooth control depends on BLE peripheral mode and iOS AssistiveTouch, and is limited to pointer-style single-touch operations.
 
-## 参与项目
+## Contributing and security
 
-提交问题前请阅读 [支持说明](SUPPORT.md)。开发贡献请阅读
-[CONTRIBUTING.md](CONTRIBUTING.md)，安全问题请使用仓库的
-[私密漏洞报告](https://github.com/RayrenSX/iPhoneMirror/security/advisories/new)，不要公开粘贴
-UDID、配对记录或完整 USB 抓包。
+Read [SUPPORT.md](SUPPORT.md) before opening an issue and
+[CONTRIBUTING.md](CONTRIBUTING.md) before sending a pull request. Report
+security issues through
+[private vulnerability reporting](https://github.com/RayrenSX/iPhoneMirror/security/advisories/new).
+Never publish a real UDID, pairing record or unredacted USB capture.
 
-## 许可与致谢
+## License and acknowledgements
 
-iPhoneMirror 自有代码采用 [GNU General Public License v3.0 only](LICENSE)。分发修改版
-或衍生作品时必须遵守 GPLv3 的源码提供、版权声明和同许可证分发要求。随源码和发布包
-分发的第三方组件仍受各自许可证约束，详见
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+Original iPhoneMirror code is licensed under the
+[GNU General Public License v3.0 only](LICENSE). Distribution of modified or
+derivative versions must follow GPLv3 source-availability, notice and copyleft
+requirements. Bundled third-party components remain under their own licenses;
+see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-无线接收器作为独立 GPLv3 进程分发，通过命名管道向 GPLv3 主程序传递解码后的媒体帧。
-发布包的 `Wireless/licenses` 包含固定版本、源码链接、二进制哈希与完整许可文本。
+The wireless receiver is distributed as an independent GPLv3 process. Exact
+source links, binary hashes and component licenses are included under
+`Wireless/licenses` in every release package.
 
-协议研究参考：
+Protocol research references:
 
 - [danielpaulus/quicktime_video_hack](https://github.com/danielpaulus/quicktime_video_hack)
 - [chotgpt/quicktime_video_hack_windows](https://github.com/chotgpt/quicktime_video_hack_windows)
 
-Apple、iPhone、iOS、QuickTime 是 Apple Inc. 的商标。本项目与 Apple Inc. 无隶属、赞助
-或认可关系。
+Apple, iPhone, iOS and QuickTime are trademarks of Apple Inc. This project is
+not affiliated with, sponsored by or endorsed by Apple Inc.
