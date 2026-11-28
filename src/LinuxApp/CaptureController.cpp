@@ -4,6 +4,7 @@
 
 #include "iPhoneMirror/CoreApi.h"
 #include "iPhoneMirror/LinuxDeviceApi.h"
+#include "iPhoneMirror/LinuxExternalMedia.h"
 
 #include <QDebug>
 #include <QMetaObject>
@@ -80,7 +81,8 @@ void CaptureController::start() {
     wait_ms_ = 0;
     since_.start();
     timer_.start(TickMs);
-    show(tr("Connect your iPhone"), tr("Plug it in with a USB cable."));
+    if (!wireless_)
+        show(tr("Connect your iPhone"), tr("Plug it in with a USB cable."));
 }
 
 void CaptureController::shutdown() {
@@ -93,7 +95,8 @@ void CaptureController::shutdown() {
 }
 
 void CaptureController::reconnect() {
-    if (state_ == State::Running) stop(500);
+    if (wireless_) emit wirelessReconnectRequested();
+    else if (state_ == State::Running) stop(500);
     else wait_ms_ = 0;
 }
 
@@ -101,7 +104,37 @@ void CaptureController::setMuted(bool muted) {
     if (muted_ == muted) return;
     muted_ = muted;
     if (state_ == State::Running) (void)im_set_audio_enabled(muted ? 0 : 1);
+    im_linux_external_audio_enabled(muted ? 0 : 1);
     emit mutedChanged();
+}
+
+void CaptureController::setWireless(bool wireless) {
+    if (wireless_ == wireless || state_ == State::Closed) return;
+    wireless_ = wireless;
+    wireless_picture_ = false;
+    im_linux_external_audio_enabled(muted_ ? 0 : 1);
+    emit wirelessChanged();
+    if (wireless_) {
+        // A running cable session is ended first; other states reach the
+        // switch on their next tick.
+        if (state_ == State::Running) stop(1);
+        else show(tr("Connecting over Wi-Fi…"), wireless_detail_);
+    } else if (state_ == State::Wireless) {
+        state_ = State::Idle;
+        wait_ms_ = 0;
+        show(tr("Connect your iPhone"), tr("Plug it in with a USB cable."));
+    } else {
+        emit changed();
+    }
+}
+
+void CaptureController::setWirelessStatus(bool picture, const QString& detail) {
+    const bool differs = picture != wireless_picture_;
+    wireless_picture_ = picture;
+    wireless_detail_ = detail;
+    if (state_ == State::Wireless)
+        show(tr("Connecting over Wi-Fi…"), wireless_detail_);
+    else if (differs) emit changed();
 }
 
 void CaptureController::show(const QString& title, const QString& detail) {
@@ -114,7 +147,10 @@ void CaptureController::show(const QString& title, const QString& detail) {
 }
 
 void CaptureController::tick() {
-    if (state_ == State::Idle && since_.elapsed() >= wait_ms_) scan();
+    if (state_ == State::Idle && wireless_) {
+        state_ = State::Wireless;
+        show(tr("Connecting over Wi-Fi…"), wireless_detail_);
+    } else if (state_ == State::Idle && since_.elapsed() >= wait_ms_) scan();
     else if (state_ == State::Running) watch();
 }
 
@@ -124,6 +160,10 @@ void CaptureController::scan() {
         const auto result = scan_devices(requested);
         QMetaObject::invokeMethod(this, [this, result] {
             if (state_ != State::Scanning) return;
+            if (wireless_) {
+                state_ = State::Idle;
+                return;
+            }
             if (!result.serial.isEmpty()) {
                 begin(result.serial);
                 return;
@@ -156,6 +196,10 @@ void CaptureController::begin(const QString& serial) {
             : QString::fromWCharArray(im_last_error());
         QMetaObject::invokeMethod(this, [this, status, error] {
             if (state_ != State::Starting) return;
+            if (wireless_) {
+                stop(1);
+                return;
+            }
             if (status != 0) {
                 qWarning().noquote() << "start failed:" << status << error;
                 stop(0);

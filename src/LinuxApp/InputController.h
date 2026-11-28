@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 // Control of the device. Runs the touch bridge (tools/bridge) as a child
-// process, follows its state, and turns window input into its messages.
+// process, follows its state, and turns window input into its messages. Over
+// Wi-Fi the same process also delivers the picture, so it then runs whether or
+// not control is on.
 //
 // Wire format: to the bridge, a 4-byte little-endian length and UTF-8 JSON;
 // from the bridge, one JSON object per line.
@@ -12,6 +14,7 @@
 #include <QObject>
 #include <QPointF>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QStringList>
 #include <QTimer>
 
@@ -35,11 +38,25 @@ public:
 
     [[nodiscard]] bool enabled() const noexcept { return enabled_; }
     void setEnabled(bool enabled);
-    [[nodiscard]] bool ready() const noexcept { return state_ == State::Ready; }
+    [[nodiscard]] bool ready() const noexcept {
+        return enabled_ && state_ == State::Ready;
+    }
     [[nodiscard]] bool needsAction() const noexcept {
         return state_ == State::Blocked;
     }
     [[nodiscard]] QString message() const { return message_; }
+    // The helper itself is connected, whether or not control is on.
+    [[nodiscard]] bool connected() const noexcept {
+        return state_ == State::Ready;
+    }
+    // Why the picture is not arriving over Wi-Fi; empty when nothing is wrong.
+    [[nodiscard]] QString mirrorProblem() const { return mirror_problem_; }
+
+    // How to start the helper for Wi-Fi: its leading arguments and what to add
+    // to its environment.
+    void setWirelessCommand(QStringList arguments, QProcessEnvironment extra);
+    // Switches between the cable and Wi-Fi.
+    void setWireless(bool wireless);
 
     // The device that is being mirrored; empty while there is none.
     void setDevice(const QString& serial);
@@ -74,6 +91,8 @@ public:
 
 signals:
     void changed();
+    // The helper was stopped or replaced; its picture no longer applies.
+    void sessionEnded();
 
 private:
     enum class State { Off, Waiting, Starting, Ready, Blocked };
@@ -86,6 +105,9 @@ private:
     void handleEvent(const QByteArray& line);
     void finished();
     void send(const QString& kind, QJsonObject message);
+    void write(const QString& kind, QJsonObject message);
+    void requestMirror();
+    void mirrorAnswered(const QJsonObject& event);
     void sendTouch(const char* action, const QPointF& position);
     void sendKeys();
     void pressButton(int usage, int holdMs);
@@ -114,4 +136,12 @@ private:
     QTimer scroll_end_;
     bool scrolling_{};
     QList<int> keys_;
+    QStringList wireless_arguments_;
+    QProcessEnvironment wireless_environment_;
+    bool wireless_{};
+    // The connection the helper reported; each new one needs its own picture.
+    qint64 generation_{};
+    QString mirror_request_;
+    QString mirror_problem_;
+    QTimer mirror_retry_;
 };

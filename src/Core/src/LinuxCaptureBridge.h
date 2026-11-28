@@ -20,4 +20,7 @@ namespace iPhoneMirror::linux_bridge {
 // Null when no session is running or no frame has arrived yet.
 [[nodiscard]] std::shared_ptr<const media::DecodedFrame> latest_render_frame();
 
+// The newest picture published through im_linux_external_video, or null.
+[[nodiscard]] std::shared_ptr<const media::DecodedFrame> external_frame();
+
 } // namespace iPhoneMirror::linux_bridge

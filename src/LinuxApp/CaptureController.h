@@ -22,19 +22,34 @@ class CaptureController final : public QObject {
     // The picture has stopped arriving although the session is still open.
     Q_PROPERTY(bool stalled READ stalled NOTIFY changed)
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
+    // Mirror over Wi-Fi; the cable session is then left alone.
+    Q_PROPERTY(bool wireless READ wireless WRITE setWireless
+        NOTIFY wirelessChanged)
 
 public:
     explicit CaptureController(QString requestedSerial, QObject* parent = nullptr);
     ~CaptureController() override;
 
-    [[nodiscard]] bool live() const noexcept { return state_ == State::Running; }
+    [[nodiscard]] bool live() const noexcept {
+        return state_ == State::Running ||
+            (state_ == State::Wireless && wireless_picture_);
+    }
     [[nodiscard]] QString title() const { return title_; }
-    [[nodiscard]] QString device() const { return live() ? serial_ : QString(); }
+    // Over Wi-Fi this is the device asked for, which may be any paired one.
+    [[nodiscard]] QString device() const {
+        if (wireless_) return requested_serial_;
+        return state_ == State::Running ? serial_ : QString();
+    }
     [[nodiscard]] QString detail() const { return detail_; }
     [[nodiscard]] bool protectedContent() const noexcept { return protected_; }
     [[nodiscard]] bool stalled() const noexcept { return stalled_; }
     [[nodiscard]] bool muted() const noexcept { return muted_; }
     void setMuted(bool muted);
+    [[nodiscard]] bool wireless() const noexcept { return wireless_; }
+    void setWireless(bool wireless);
+    // Reports how Wi-Fi mirroring is getting on: whether a picture has arrived,
+    // and what to say while there is none.
+    void setWirelessStatus(bool picture, const QString& detail);
 
     // Begins looking for a device.
     Q_INVOKABLE void start();
@@ -46,9 +61,12 @@ public:
 signals:
     void changed();
     void mutedChanged();
+    void wirelessChanged();
+    void wirelessReconnectRequested();
 
 private:
-    enum class State { Idle, Scanning, Starting, Running, Stopping, Closed };
+    enum class State {
+        Idle, Scanning, Starting, Running, Stopping, Wireless, Closed };
 
     void tick();
     void scan();
@@ -75,4 +93,7 @@ private:
     bool stalled_{};
     bool muted_{};
     bool started_{};
+    bool wireless_{};
+    bool wireless_picture_{};
+    QString wireless_detail_;
 };

@@ -187,6 +187,12 @@ Window {
         onClosed: keyboard.forceActiveFocus()
         popupType: Popup.Window
         MenuItem {
+            text: qsTr("Connect over Wi-Fi\tCtrl+W")
+            checkable: true
+            checked: controller.wireless
+            onTriggered: controller.wireless = checked
+        }
+        MenuItem {
             text: qsTr("Control iPhone\tCtrl+K")
             checkable: true
             checked: input.enabled
@@ -283,6 +289,10 @@ Window {
         enabled: window.fullScreen && !window.controlling
         onActivated: window.toggleFullScreen()
     }
+    Shortcut {
+        sequence: "Ctrl+W"
+        onActivated: controller.wireless = !controller.wireless
+    }
     Shortcut { sequence: "Ctrl+K"; onActivated: input.enabled = !input.enabled }
     Shortcut { sequence: "Ctrl+H"; enabled: window.controlling; onActivated: input.home() }
     Shortcut { sequence: "Ctrl+Shift+H"; enabled: window.controlling; onActivated: input.appSwitcher() }
@@ -301,7 +311,10 @@ Window {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: 12
+        // Over Wi-Fi the window's own notice reports the connection until a
+        // picture is up.
         visible: input.enabled && !input.ready
+            && (!controller.wireless || mirror.hasPicture || input.needsAction)
         height: controlColumn.implicitHeight + 20
         radius: 10
         color: "#e0202020"

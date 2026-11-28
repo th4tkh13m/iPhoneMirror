@@ -22,15 +22,19 @@ qt_add_executable(iPhoneMirror.LinuxApp
     MirrorItem.cpp
     MirrorItem.h
     VulkanFrame.cpp
-    VulkanFrame.h)
+    VulkanFrame.h
+    WirelessMedia.cpp
+    WirelessMedia.h)
 qt_add_resources(iPhoneMirror.LinuxApp "ui" PREFIX "/ui" FILES Main.qml)
 set_target_properties(iPhoneMirror.LinuxApp PROPERTIES
     OUTPUT_NAME iphonemirror
     AUTOMOC ON
     INSTALL_RPATH "$ORIGIN/../lib")
 set(IPHONEMIRROR_BRIDGE_DIR "${PROJECT_SOURCE_DIR}/tools/bridge")
+set(IPHONEMIRROR_WIRELESS_DIR "${PROJECT_SOURCE_DIR}/tools/linux_wireless")
 target_compile_definitions(iPhoneMirror.LinuxApp PRIVATE
-    IPHONEMIRROR_BRIDGE_SOURCE="${IPHONEMIRROR_BRIDGE_DIR}/usb_touch_bridge.py")
+    IPHONEMIRROR_BRIDGE_SOURCE="${IPHONEMIRROR_BRIDGE_DIR}/usb_touch_bridge.py"
+    IPHONEMIRROR_WIRELESS_SOURCE="${IPHONEMIRROR_WIRELESS_DIR}/wireless_bridge.py")
 target_link_libraries(iPhoneMirror.LinuxApp PRIVATE
     iPhoneMirror.CompileOptions
     iPhoneMirror.Core
@@ -54,6 +58,9 @@ install(FILES "${PROJECT_SOURCE_DIR}/src/App/Assets/iPhoneMirror.png"
 install(DIRECTORY "${IPHONEMIRROR_BRIDGE_DIR}/"
     DESTINATION ${CMAKE_INSTALL_DATADIR}/iphonemirror/bridge
     PATTERN "__pycache__" EXCLUDE)
+
+install(FILES "${IPHONEMIRROR_WIRELESS_DIR}/wireless_bridge.py"
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/iphonemirror/linux_wireless)
 
 # Controls and notices, run headless against stand-ins for session and picture.
 find_package(Qt6 6.6 QUIET COMPONENTS Test)

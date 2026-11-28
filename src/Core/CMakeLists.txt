@@ -64,6 +64,7 @@ else()
         ${IPHONEMIRROR_CORE_PORTABLE_SOURCES}
         ${IPHONEMIRROR_CORE_LINUX_SOURCES}
         src/LinuxCoreApi.cpp
+        src/LinuxExternalMedia.cpp
         src/LinuxPreviewApi.cpp)
 endif()
 

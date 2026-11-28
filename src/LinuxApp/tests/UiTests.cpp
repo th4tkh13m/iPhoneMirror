@@ -19,8 +19,10 @@ class FakeController final : public QObject {
     Q_PROPERTY(bool protectedContent MEMBER protectedContent NOTIFY changed)
     Q_PROPERTY(bool stalled MEMBER stalled NOTIFY changed)
     Q_PROPERTY(bool muted MEMBER muted NOTIFY changed)
+    Q_PROPERTY(bool wireless MEMBER wireless NOTIFY changed)
 
 public:
+    bool wireless{};
     Q_INVOKABLE void reconnect() { ++reconnects; }
     bool live{};
     bool protectedContent{};
@@ -168,10 +170,10 @@ private slots:
 
     void rotationTurnsTheWindow() {
         window_->resize(390, 844);
-        mirror_->sourceSize = {2556, 1180};
+        mirror_->sourceSize = {2000, 1000};
         emit mirror_->sourceSizeChanged();
         QTRY_VERIFY(window_->width() > window_->height());
-        mirror_->sourceSize = {1180, 2556};
+        mirror_->sourceSize = {1000, 2000};
         emit mirror_->sourceSizeChanged();
         QTRY_VERIFY(window_->height() > window_->width());
     }
@@ -218,6 +220,13 @@ private slots:
         QTRY_VERIFY(input_.enabled);
         QTest::keyClick(window_, Qt::Key_K, Qt::ControlModifier);
         QTRY_VERIFY(!input_.enabled);
+    }
+
+    void wifiKeyTogglesTheConnection() {
+        QTest::keyClick(window_, Qt::Key_W, Qt::ControlModifier);
+        QTRY_VERIFY(controller_.wireless);
+        QTest::keyClick(window_, Qt::Key_W, Qt::ControlModifier);
+        QTRY_VERIFY(!controller_.wireless);
     }
 
     void controlPanelShowsUntilReady() {

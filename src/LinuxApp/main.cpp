@@ -5,8 +5,10 @@
 #include "CaptureController.h"
 #include "InputController.h"
 #include "MirrorItem.h"
+#include "WirelessMedia.h"
 
 #include "iPhoneMirror/CoreApi.h"
+#include "iPhoneMirror/LinuxExternalMedia.h"
 #include "iPhoneMirror/LinuxPreviewApi.h"
 
 #include <QCommandLineParser>
@@ -152,6 +154,23 @@ void exercise_window(QQuickWindow& window, MirrorItem& mirror,
     return QStringLiteral(IPHONEMIRROR_BRIDGE_SOURCE);
 }
 
+[[nodiscard]] QString wireless_script() {
+    const auto chosen = qEnvironmentVariable("IPHONEMIRROR_WIRELESS_BRIDGE");
+    if (!chosen.isEmpty()) return chosen;
+    const auto installed = QDir(QCoreApplication::applicationDirPath())
+        .filePath("../share/iphonemirror/linux_wireless/wireless_bridge.py");
+    if (QFile::exists(installed)) return QDir::cleanPath(installed);
+    return QStringLiteral(IPHONEMIRROR_WIRELESS_SOURCE);
+}
+
+[[nodiscard]] QString wireless_decoder() {
+    const auto chosen = qEnvironmentVariable("IPHONEMIRROR_DECODER");
+    if (!chosen.isEmpty()) return chosen;
+    return QDir(QStandardPaths::writableLocation(
+        QStandardPaths::GenericDataLocation))
+        .filePath("iphonemirror/decoder/iphonemirror-wireless-decoder");
+}
+
 [[nodiscard]] QString bridge_log() {
     const auto folder = QDir(QStandardPaths::writableLocation(
         QStandardPaths::GenericStateLocation)).filePath("iPhoneMirror");
@@ -175,7 +194,7 @@ int main(int argc, char** argv) {
 
     QCommandLineParser parser;
     parser.setApplicationDescription(
-        "Shows the screen of a USB-connected iPhone or iPad.");
+        "Shows the screen of an iPhone or iPad, over USB or Wi-Fi.");
     parser.addHelpOption();
     const QCommandLineOption device("device",
         "Mirror only the device with this identifier.", "udid");
@@ -191,7 +210,10 @@ int main(int argc, char** argv) {
         "(for testing).", "folder");
     const QCommandLineOption control("control",
         "Turn on control of the device.");
-    parser.addOptions({device, control, stats, quitAfter, testImage, testWindow});
+    const QCommandLineOption wireless("wireless",
+        "Mirror over Wi-Fi a device that was paired with the cable.");
+    parser.addOptions({device, control, wireless, stats, quitAfter, testImage,
+        testWindow});
     parser.process(application);
 
     // Two copies would fight over the same USB interface.
@@ -225,9 +247,55 @@ int main(int argc, char** argv) {
             QQuickStyle::setStyle("Fusion");
         qmlRegisterType<MirrorItem>("iPhoneMirror", 1, 0, "MirrorView");
         CaptureController controller(parser.value(device));
+        WirelessMedia media(QStandardPaths::writableLocation(
+            QStandardPaths::RuntimeLocation), {
+            [](const std::uint8_t* data, std::uint32_t size,
+                std::uint32_t width, std::uint32_t height, bool fullRange) {
+                (void)im_linux_external_video(data, size, width, height,
+                    fullRange ? 1 : 0);
+            },
+            [](const std::uint8_t* data, std::uint32_t size) {
+                (void)im_linux_external_audio(data, size);
+            }});
         InputController input(bridge_python(), {bridge_script()}, bridge_log());
-        QObject::connect(&controller, &CaptureController::changed, &input,
-            [&] { input.setDevice(controller.device()); });
+        QProcessEnvironment wirelessEnvironment;
+        wirelessEnvironment.insert("IPHONEMIRROR_MEDIA_DIR", media.directory());
+        wirelessEnvironment.insert("IPHONEMIRROR_DECODER", wireless_decoder());
+        input.setWirelessCommand({wireless_script()}, wirelessEnvironment);
+        // The device changes first, so a switch starts the right helper once.
+        QObject::connect(&controller, &CaptureController::changed, &input, [&] {
+            input.setDevice(controller.device());
+            input.setWireless(controller.wireless());
+        });
+        QObject::connect(&controller,
+            &CaptureController::wirelessReconnectRequested, &input,
+            &InputController::retry);
+        // A finished connection takes its picture with it.
+        quint64 earlierFrames = 0;
+        QObject::connect(&input, &InputController::sessionEnded, &controller, [&] {
+            earlierFrames = media.videoFrames();
+            media.setOpen(false);
+            im_linux_external_close();
+            media.setOpen(controller.wireless());
+        });
+        QTimer wirelessWatch;
+        QObject::connect(&wirelessWatch, &QTimer::timeout, &controller, [&] {
+            if (!controller.wireless()) return;
+            media.setOpen(true);
+            const auto problem = !input.mirrorProblem().isEmpty()
+                ? input.mirrorProblem() : !input.connected() ? input.message()
+                : QStringLiteral("Waiting for the picture…");
+            controller.setWirelessStatus(input.connected() &&
+                media.videoFrames() > earlierFrames, media.listening() ? problem
+                    : QStringLiteral("Cannot open the media sockets."));
+        });
+        wirelessWatch.start(250);
+        QObject::connect(&controller, &CaptureController::wirelessChanged,
+            &controller, [&] {
+                if (controller.wireless()) return;
+                media.setOpen(false);
+                im_linux_external_close();
+            });
         AppActions actions;
         QQmlApplicationEngine engine;
         engine.rootContext()->setContextProperty("controller", &controller);
@@ -251,6 +319,8 @@ int main(int argc, char** argv) {
 
             QSettings settings;
             controller.setMuted(settings.value("muted", false).toBool());
+            const bool overWifi = parser.isSet(wireless) ||
+                settings.value("wireless", false).toBool();
             // Off until asked for: it needs Developer Mode on the device.
             input.setEnabled(parser.isSet(control) ||
                 settings.value("control", false).toBool());
@@ -260,7 +330,12 @@ int main(int argc, char** argv) {
             window->setHeight(qBound(320, height, 2160));
             window->setWidth(window->height() * 390 / 844);
 
+            // The helper starts once the window is ready for its picture.
             if (!parser.isSet(testImage)) {
+                QObject::connect(mirror, &MirrorItem::graphicsReady, &controller,
+                    [&controller, overWifi] {
+                        if (overWifi) controller.setWireless(true);
+                    }, Qt::SingleShotConnection);
                 // Capture starts only once Core renders on the window's GPU.
                 QObject::connect(mirror, &MirrorItem::graphicsReady, &controller,
                     &CaptureController::start);
@@ -276,14 +351,19 @@ int main(int argc, char** argv) {
                 &application, [&] {
                     settings.setValue("muted", controller.muted());
                     settings.setValue("control", input.enabled());
+                    settings.setValue("wireless", controller.wireless());
                     settings.setValue("borderless",
                         window->property("borderless").toBool());
                     settings.setValue("height",
                         qMax(window->width(), window->height()));
                     // Disappear at once; ending the session takes a moment.
                     window->hide();
+                    // No more frames are published while the rest winds down.
+                    wirelessWatch.stop();
+                    media.setOpen(false);
                     input.shutdown();
                     controller.shutdown();
+                    im_linux_external_close();
                 });
 
             if (::socketpair(AF_UNIX, SOCK_STREAM, 0, signal_pipe) == 0) {

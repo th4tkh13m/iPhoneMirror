@@ -2,9 +2,9 @@
 
 # iPhone Mirror for Linux
 
-A window that shows the screen of a USB-connected iPhone or iPad and plays its
-audio, and optionally controls it with the mouse and keyboard over the same
-cable.
+A window that shows the screen of an iPhone or iPad and plays its audio, over a
+USB cable or over Wi-Fi, and optionally controls it with the mouse and
+keyboard.
 
 ## Requirements
 
@@ -51,11 +51,13 @@ rotates, and reconnects after an unplug or failure.
 | Borderless window with rounded corners | B |
 | Move a borderless window | Drag the picture |
 | Full screen | F11 or double click; Esc leaves |
+| Switch between cable and Wi-Fi | Ctrl+W |
 | Quit | Ctrl+Q |
 
 On Wayland, use KWin's window menu (Alt+F3) to keep the window above others.
 
-Options: `--device <udid>` picks one device; `--stats` prints frame counters.
+Options: `--device <udid>` picks one device; `--wireless` starts over Wi-Fi;
+`--stats` prints frame counters for the cable connection.
 
 While mirroring, iOS shows a demonstration status bar (9:41 and placeholder
 date and battery values). This comes with the capture mode in use and ends with
@@ -98,6 +100,29 @@ Plain letters and double click go to the device while controlling. Move a
 borderless window with Meta+drag. Shortcuts that Plasma claims never reach the
 app. The helper's log is `~/.local/state/iPhoneMirror/bridge.log`.
 
+## Wi-Fi
+
+The cable is needed once, to set things up. Mirroring over Wi-Fi needs iOS or
+iPadOS 27 or later.
+
+1. Set up **Control** above, and turn control on once with the cable connected.
+   That saves a wireless pairing on this computer.
+2. `sh scripts/linux/setup-wireless.sh` builds the decoder. It downloads FFmpeg's
+   source from ffmpeg.org, checks it against a pinned hash and patches it, since
+   the device changes its encoded resolution mid-stream. It needs `gcc`, `make`,
+   `patch` and `curl`; with `nasm` the decoder uses much less CPU.
+3. Install or reinstall the app, unplug the cable, keep the device awake and on
+   the same network, then choose **Connect over Wi-Fi** (Ctrl+W). The choice is
+   remembered.
+
+The picture and sound come over the same developer connection as control, so
+that connection is open while mirroring even when control is off. As with
+control, the helper reads the device's clipboard while connected. Video is
+decoded in software.
+
+If several devices have been paired, the most recently paired one is used unless
+`--device` names another.
+
 ## Troubleshooting
 
 | Symptom | Try |
@@ -108,6 +133,8 @@ app. The helper's log is `~/.local/state/iPhoneMirror/bridge.log`.
 | The picture stays frozen although the screen changed | Right click, then **Reconnect** |
 | Repeated "Connection lost" | Reconnect the cable, then restart the device |
 | Black picture on some videos | Protected content cannot be mirrored |
+| Wi-Fi: "Looking for your iPhone" does not end | Wake the device; both must be on the same network, and the network must allow devices to find each other |
+| Wi-Fi: "No picture yet" | Unlock the device |
 
 The log is `~/.local/state/iPhoneMirror/core.log`. Device serials are hashed in
 it.
@@ -117,10 +144,18 @@ it.
 Confirmed by hand on one iPhone: sound, landscape rotation, lock and unlock, and
 unplugging and replugging the cable.
 
+Mirroring over Wi-Fi was reported working in a hand test; sound, rotation,
+control and switching between cable and Wi-Fi were not recorded one by one.
+
 Not tested: the notice for protected content, and whether such content is
 detected on live video.
 
 ## How it works
+
+Over Wi-Fi, `tools/linux_wireless/wireless_bridge.py` runs the touch bridge and
+passes the device's HEVC screen and AAC-ELD sound streams to a separate decoder
+process, which writes frames to private Unix sockets the app listens on. The
+rest of this section describes the cable connection.
 
 `CaptureSession` (shared with Windows) talks to the device and decodes with
 FFmpeg. libplacebo renders each new frame at the window's size into an

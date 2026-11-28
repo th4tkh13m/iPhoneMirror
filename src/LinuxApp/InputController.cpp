@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QProcessEnvironment>
 #include <QStandardPaths>
+#include <QUuid>
 #include <QtEndian>
 
 #include <algorithm>
@@ -24,6 +25,8 @@ constexpr int ScrollIdleMs = 140;
 constexpr int StopTimeoutMs = 6000;
 constexpr int MaximumRetries = 3;
 constexpr int RetryDelayMs = 3000;
+constexpr int MaximumRetryDelayMs = 15000;
+constexpr int MirrorRetryMs = 3000;
 constexpr qsizetype MaximumEventBytes = 8 * 1024 * 1024;
 constexpr qsizetype MaximumPasteCharacters = 100000;
 
@@ -53,13 +56,37 @@ InputController::InputController(QString program, QStringList arguments,
     connect(&move_, &QTimer::timeout, this, &InputController::flushMove);
     scroll_end_.setSingleShot(true);
     connect(&scroll_end_, &QTimer::timeout, this, &InputController::endScroll);
+    mirror_retry_.setSingleShot(true);
+    connect(&mirror_retry_, &QTimer::timeout, this,
+        &InputController::requestMirror);
 }
 
 InputController::~InputController() { shutdown(); }
 
 void InputController::setEnabled(bool enabled) {
     if (enabled_ == enabled) return;
+    // Nothing may stay held on the device once control is off.
+    if (!enabled) releaseAll();
     enabled_ = enabled;
+    // Over Wi-Fi the helper keeps running for the picture.
+    if (!wireless_) {
+        blocked_ = false;
+        failures_ = 0;
+        update();
+    }
+    emit changed();
+}
+
+void InputController::setWirelessCommand(QStringList arguments,
+    QProcessEnvironment extra) {
+    wireless_arguments_ = std::move(arguments);
+    wireless_environment_ = std::move(extra);
+}
+
+void InputController::setWireless(bool wireless) {
+    if (wireless_ == wireless) return;
+    stop();
+    wireless_ = wireless;
     blocked_ = false;
     failures_ = 0;
     update();
@@ -83,10 +110,10 @@ void InputController::retry() {
 }
 
 void InputController::update() {
-    if (!enabled_) {
+    if (!enabled_ && !wireless_) {
         stop();
         setState(State::Off, {});
-    } else if (serial_.isEmpty()) {
+    } else if (serial_.isEmpty() && !wireless_) {
         setState(State::Waiting, tr("Control starts when the picture is live."));
     } else if (!blocked_ && !process_ && !retry_.isActive()) {
         start();
@@ -105,6 +132,7 @@ void InputController::start() {
     if (QDir().mkpath(cache)) environment.insert("LOCALAPPDATA", cache);
     environment.insert("PYTHONDONTWRITEBYTECODE", "1");
     environment.insert("PYTHONUNBUFFERED", "1");
+    if (wireless_) environment.insert(wireless_environment_);
     process_->setProcessEnvironment(environment);
     if (log_path_.isEmpty()) {
         process_->setStandardErrorFile(QProcess::nullDevice());
@@ -127,9 +155,14 @@ void InputController::start() {
             setState(State::Blocked, tr("The control helper is not installed. "
                 "Run scripts/linux/setup-control.sh."));
         });
-    setState(State::Starting, tr("Starting control…"));
-    process_->start(program_,
-        arguments_ + QStringList{"--usb", "--udid", serial_});
+    setState(State::Starting, wireless_
+        ? tr("Looking for your iPhone. Keep it awake and on this network.")
+        : tr("Starting control…"));
+    QStringList arguments = wireless_ ? wireless_arguments_ : arguments_;
+    if (!wireless_) arguments << "--usb";
+    // Without a device named, the Wi-Fi helper uses the saved pairing.
+    if (!serial_.isEmpty()) arguments << "--udid" << serial_;
+    process_->start(program_, arguments);
 }
 
 // Closing its input is how the bridge is asked to release everything and exit.
@@ -137,6 +170,9 @@ void InputController::stop() {
     retry_.stop();
     move_.stop();
     scroll_end_.stop();
+    mirror_retry_.stop();
+    mirror_request_.clear();
+    mirror_problem_.clear();
     if (process_) {
         releaseAll();
         auto* process = process_.release();
@@ -145,6 +181,8 @@ void InputController::stop() {
         connect(process, &QProcess::finished, process, &QObject::deleteLater);
         QTimer::singleShot(StopTimeoutMs, process, &QProcess::kill);
         if (process->state() == QProcess::NotRunning) process->deleteLater();
+        state_ = State::Off;
+        emit sessionEnded();
     }
     touching_ = false;
     scrolling_ = false;
@@ -153,10 +191,11 @@ void InputController::stop() {
 }
 
 void InputController::shutdown() {
-    enabled_ = false;
     retry_.stop();
+    mirror_retry_.stop();
     if (process_) {
         releaseAll();
+        enabled_ = false;
         process_->disconnect(this);
         process_->closeWriteChannel();
         if (!process_->waitForFinished(StopTimeoutMs)) {
@@ -165,6 +204,7 @@ void InputController::shutdown() {
         }
         process_.reset();
     }
+    enabled_ = false;
     state_ = State::Off;
 }
 
@@ -199,11 +239,24 @@ void InputController::handleEvent(const QByteArray& line) {
         if (!event.value("gateOpen").toBool()) return;
         failures_ = 0;
         setState(State::Ready, tr("Control is on."));
+        if (wireless_) {
+            generation_ = event.value("generation").toInteger();
+            mirror_request_.clear();
+            requestMirror();
+        }
+    } else if (type == "hub_result") {
+        mirrorAnswered(event);
+    } else if (wireless_ && code == "wireless_mirror_ended") {
+        emit sessionEnded();
+        mirror_retry_.start(MirrorRetryMs);
     } else if (type == "user_action_required") {
         blocked_ = true;
         setState(State::Blocked, code == "developer_mode_revealed"
             ? tr("On the iPhone, open Settings → Privacy & Security → "
                  "Developer Mode, turn it on, restart and confirm. Then retry.")
+            : code == "wireless_pairing_required"
+            ? tr("Connect the iPhone with the cable once and turn control on, "
+                 "then retry.")
             : tr("Your iPhone needs attention (%1). Then retry.").arg(code));
     } else if (type == "error") {
         qWarning().noquote() << "control error:" << code;
@@ -231,7 +284,8 @@ void InputController::handleEvent(const QByteArray& line) {
             code == "terminated") {
             setState(State::Starting, tr("Reconnecting control…"));
         } else if (state_ != State::Ready) {
-            setState(State::Starting, tr("Starting control…"));
+            setState(State::Starting, wireless_
+                ? tr("Connecting to your iPhone…") : tr("Starting control…"));
         }
     }
 }
@@ -244,19 +298,33 @@ void InputController::finished() {
     touching_ = false;
     scrolling_ = false;
     keys_.clear();
-    if (blocked_) return;
-    if (++failures_ > MaximumRetries) {
+    mirror_retry_.stop();
+    mirror_request_.clear();
+    if (state_ == State::Ready) state_ = State::Starting;
+    emit sessionEnded();
+    if (blocked_) {
+        emit changed();
+        return;
+    }
+    // Over Wi-Fi the device may simply be out of reach for a while.
+    if (++failures_ > MaximumRetries && !wireless_) {
         blocked_ = true;
         const auto reason = message_.isEmpty() ? tr("Control stopped.") : message_;
         setState(State::Blocked, tr("%1 Retry to try again.").arg(reason));
         return;
     }
-    setState(State::Starting, tr("Restarting control…"));
-    retry_.start(RetryDelayMs * failures_);
+    setState(State::Starting, wireless_
+        ? tr("Cannot reach the iPhone. Wake it and keep it on this network.")
+        : tr("Restarting control…"));
+    retry_.start(std::min(MaximumRetryDelayMs, RetryDelayMs * failures_));
 }
 
 void InputController::send(const QString& kind, QJsonObject message) {
-    if (!process_ || state_ != State::Ready) return;
+    if (ready()) write(kind, std::move(message));
+}
+
+void InputController::write(const QString& kind, QJsonObject message) {
+    if (!process_) return;
     message.insert("schema", "iphoneMirror.touch.v2");
     message.insert("kind", kind);
     message.insert("seq", static_cast<qint64>(sequence_++));
@@ -264,6 +332,49 @@ void InputController::send(const QString& kind, QJsonObject message) {
     QByteArray frame(4, '\0');
     qToLittleEndian(static_cast<quint32>(body.size()), frame.data());
     process_->write(frame + body);
+}
+
+// Asks the helper for the screen and sound of the current connection.
+void InputController::requestMirror() {
+    if (!wireless_ || state_ != State::Ready || !mirror_request_.isEmpty())
+        return;
+    const auto unique = [] {
+        return QUuid::createUuid().toString(QUuid::Id128);
+    };
+    mirror_request_ = unique();
+    write("hub_request", {{"requestId", mirror_request_},
+        {"generation", generation_}, {"action", "mirror_start"},
+        {"arguments", QJsonObject{
+            {"pipe", "iPhoneMirror.CoreDevice." + unique()}}}});
+}
+
+void InputController::mirrorAnswered(const QJsonObject& event) {
+    if (mirror_request_.isEmpty() ||
+        event.value("requestId").toString() != mirror_request_) return;
+    mirror_request_.clear();
+    const auto code = event.value("code").toString();
+    QString problem;
+    bool again = true;
+    if (event.value("success").toBool() || code == "COREDEVICE_MIRROR_BUSY") {
+        again = false;
+    } else if (code == "COREDEVICE_MIRROR_UNSUPPORTED") {
+        problem = tr("Mirroring over Wi-Fi needs iOS 27 or later.");
+        again = false;
+    } else if (code == "DECODER_MISSING") {
+        problem = tr("The wireless decoder is not installed. Run "
+            "scripts/linux/setup-wireless.sh, then reconnect.");
+        again = false;
+    } else if (code == "COREDEVICE_MIRROR_NO_FRAME") {
+        problem = tr("No picture yet. Unlock your iPhone.");
+    } else {
+        problem = tr("The picture could not start (%1). Trying again…").arg(code);
+    }
+    if (!problem.isEmpty()) qWarning().noquote() << "mirroring:" << code;
+    if (problem != mirror_problem_) {
+        mirror_problem_ = problem;
+        emit changed();
+    }
+    if (again) mirror_retry_.start(MirrorRetryMs);
 }
 
 void InputController::sendTouch(const char* action, const QPointF& position) {

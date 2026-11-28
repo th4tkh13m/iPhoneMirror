@@ -162,6 +162,50 @@ private slots:
         QVERIFY(!input->needsAction());
     }
 
+    void wirelessMirrorsWithoutControl() {
+        InputController input("python3", {"/nonexistent"});
+        input.setWirelessCommand(
+            {IPHONEMIRROR_FAKE_BRIDGE, "normal", record_}, {});
+        input.setWireless(true);
+        QTRY_VERIFY_WITH_TIMEOUT(input.connected(), 10000);
+        QVERIFY(!input.ready());
+        // Nothing reaches the device while control is off.
+        input.touchDown(0.5, 0.5);
+        input.home();
+        input.setEnabled(true);
+        QVERIFY(input.ready());
+        QVERIFY(input.key(38, true));
+        // Turning control off lifts the key and keeps the connection.
+        input.setEnabled(false);
+        QVERIFY(input.connected());
+        QVERIFY(!input.key(38, true));
+        QTest::qWait(200);
+        input.shutdown();
+
+        const auto lines = recorded();
+        QCOMPARE(lines.size(), 5);
+        // No device was named, so the helper picks the paired one.
+        QCOMPARE(lines[0].value("argv").toArray(), QJsonArray());
+        QCOMPARE(lines[1].value("kind").toString(), "hub_request");
+        QCOMPARE(lines[1].value("action").toString(), "mirror_start");
+        QCOMPARE(lines[1].value("generation").toInteger(), 1);
+        QCOMPARE(lines[2].value("usages").toArray(), (QJsonArray{4}));
+        QCOMPARE(lines[3].value("usages").toArray(), QJsonArray());
+        QVERIFY(lines[4].value("closed").toBool());
+    }
+
+    void unsupportedMirroringIsExplained() {
+        InputController input("python3", {"/nonexistent"});
+        input.setWirelessCommand(
+            {IPHONEMIRROR_FAKE_BRIDGE, "old_ios", record_}, {});
+        input.setWireless(true);
+        QTRY_VERIFY_WITH_TIMEOUT(input.mirrorProblem().contains("iOS 27"),
+            10000);
+        input.setWireless(false);
+        QVERIFY(input.mirrorProblem().isEmpty());
+        QVERIFY(!input.connected());
+    }
+
     void missingHelperIsReported() {
         InputController input("/nonexistent/python", {});
         input.setEnabled(true);
