@@ -1,41 +1,62 @@
-# 后续升级计划
+# Upgrade plan
 
-本文件只记录计划，不代表当前版本已经实现，也不作为当前版本的功能承诺。
+This file only records plans. It does not mean the current version implements
+them, and it is not a feature commitment for the current version.
 
-## 1. 稳定性与兼容性
+## 1. Stability and compatibility
 
-- 建立 Windows 10/11、Apple Devices、不同 iOS 版本和 USB 芯片组合的干净环境测试矩阵。
-- 增加断线、锁屏、拔线、快速重连和多设备同时停止的自动化回归测试。
-- 为驱动安装、修复和卸载补充失败回滚、权限异常和重启后恢复测试。
+- Build a clean-environment test matrix across Windows 10/11, Apple Devices,
+  iOS versions and USB chipsets.
+- Add automated regression tests for disconnects, screen lock, unplugging,
+  quick reconnects and several devices stopping at once.
+- Add tests for failed-install rollback, permission errors and recovery after a
+  restart to driver installation, repair and removal.
 
-## 2. 无线 AirPlay
+## 2. Wireless AirPlay
 
-- 增加网络带宽、丢包、解码队列和实际帧率监控。
-- 根据网络状态提供可选的自适应清晰度建议，不自动改变用户已经确认的广播规格。
-- 完善 iPhone、iPad 和不同系统版本的握手型号映射，并为未知 ProductType 提供可维护的本地映射表。
-- 评估 IPv6、企业 Wi-Fi 隔离和多网卡环境下的发现与连接策略。
+- Add monitoring of network bandwidth, packet loss, the decode queue and the
+  actual frame rate.
+- Offer optional adaptive quality suggestions based on network conditions,
+  without changing a broadcast format the user already confirmed.
+- Complete the handshake model mapping for iPhone, iPad and different system
+  versions, and keep a maintainable local mapping table for unknown
+  ProductType values.
+- Evaluate discovery and connection strategies for IPv6, enterprise Wi-Fi
+  client isolation and machines with several network adapters.
 
-## 3. 有线投屏与画质
+## 3. Wired mirroring and picture quality
 
-- 继续验证 A/B/C 模式在新 iOS 版本上的画面输出和视频 App 行为。
-- 为高级 USB 尺寸提供安全预设、恢复默认值和失败后的自动回退。
-- 增加渲染帧率、解码帧率和源设备分辨率的分层诊断，避免把本地渲染限制误认为源码流降质。
+- Keep verifying the picture output of modes A/B/C and the behaviour of video
+  apps on new iOS versions.
+- Provide safe presets, a reset to defaults and automatic fallback after a
+  failure for advanced USB sizes.
+- Add layered diagnostics of render frame rate, decode frame rate and source
+  device resolution, so a local rendering limit is not mistaken for a degraded
+  source stream.
 
-## 4. 采集与创作工具
+## 4. Capture and creator tools
 
-- 扩大内建录制与 RTMP、SRT、WebRTC/WHIP 输出的长时间音画同步和弱网回归矩阵。
-- 增加截图格式和连续截图策略，同时继续保证截图不包含软件 UI。
-- 优化多设备独立预览的布局、窗口记忆和 OBS 场景配置辅助。
+- Widen the long-running audio/video sync and poor-network regression matrix
+  for built-in recording and RTMP, SRT and WebRTC/WHIP output.
+- Add screenshot formats and a burst screenshot policy, while still keeping the
+  app's own UI out of screenshots.
+- Improve the layout of detached multi-device previews, window position memory
+  and OBS scene setup helpers.
 
-## 5. 发布工程
+## 5. Release engineering
 
-- 接入 Windows Authenticode 签名和发布包完整性校验。
-- 在 GitHub Actions 中运行 native、应用逻辑、驱动管理器和打包测试。
-- 生成可复现的 SBOM、第三方二进制校验和发布资产清单。
-- 增加升级说明模板和回滚说明，区分正式版、预览版与驱动组件版本。
+- Add Windows Authenticode signing and release package integrity checks.
+- Run native, app logic, driver manager and packaging tests in GitHub Actions.
+- Produce a reproducible SBOM, third-party binary checksums and a release asset
+  list.
+- Add templates for upgrade and rollback notes that distinguish stable,
+  preview and driver component versions.
 
-## 6. 用户体验
+## 6. User experience
 
-- 完成无障碍名称、键盘导航和高 DPI 检查。
-- 统一所有错误、确认、权限和重连提示的可操作建议。
-- 教程截图由维护者逐张补充，所有截图在公开发布前移除 UDID、序列号、通知和日志中的个人信息。
+- Complete accessibility names, keyboard navigation and high-DPI checks.
+- Make every error, confirmation, permission and reconnect prompt suggest an
+  action in the same way.
+- The maintainer adds tutorial screenshots one by one; before any public
+  release, every screenshot has UDIDs, serial numbers, notifications and
+  personal information in logs removed.

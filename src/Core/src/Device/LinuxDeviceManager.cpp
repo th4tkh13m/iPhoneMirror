@@ -75,12 +75,12 @@ EnvironmentRecord DeviceManager::environment() const {
 
     result.diagnostic = linux_probe::describe(probe);
     if (result.libusb_runtime) {
-        result.diagnostic += L" libusb " + result.libusb_version + L" 已加载。";
+        result.diagnostic += L" libusb " + result.libusb_version + L" is loaded.";
     } else {
-        result.diagnostic += L" libusb 用户态运行库不可用。";
+        result.diagnostic += L" The libusb user-space library is unavailable.";
     }
     if (!linux_probe::wired_capture_ready(probe)) {
-        result.diagnostic += L" 有线采集尚不可用。";
+        result.diagnostic += L" Wired capture is not available yet.";
     }
     return result;
 }
@@ -105,7 +105,7 @@ std::vector<DeviceRecord> DeviceManager::refresh(bool refresh_metadata) {
                                             : ConnectionState::Disconnected;
         record.udid = text::utf8_to_wide(mux_device.serial);
         record.connection_type = text::utf8_to_wide(mux_device.connection_type);
-        record.status = L"usbmuxd 已识别设备；配对与 Lockdown 元数据尚未实现。";
+        record.status = L"usbmuxd sees the device; pairing and lockdown metadata are not implemented yet.";
         records.emplace(serial, std::move(record));
     }
 
@@ -126,8 +126,8 @@ std::vector<DeviceRecord> DeviceManager::refresh(bool refresh_metadata) {
         record.udid = text::utf8_to_wide(usb_device.serial);
         record.connection_type = L"USB";
         record.status = usb_device.quicktime_configuration
-            ? L"设备暴露 QuickTime 采集配置，但 usbmuxd 未识别。"
-            : L"设备已连接，但 usbmuxd 未识别；请检查 udev 权限与 usbmuxd 状态。";
+            ? L"The device exposes the QuickTime capture configuration, but usbmuxd does not see it."
+            : L"The device is connected, but usbmuxd does not see it; check udev permissions and the state of usbmuxd.";
         records.emplace(serial, std::move(record));
     }
 

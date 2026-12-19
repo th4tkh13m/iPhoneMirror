@@ -66,7 +66,30 @@ std::weak_ptr<LinuxVulkanDevice> live_device;
     }
 }
 
+// FFmpeg 7.1 lists queue families with their capabilities; older releases have
+// one field per role, with -1 for a role the device cannot fill.
+template <typename Context>
+[[nodiscard]] bool has_decode_queue(const Context& vulkan) noexcept {
+    if constexpr (requires { vulkan.nb_qf; vulkan.qf[0].flags; }) {
+        for (int index = 0; index < vulkan.nb_qf; ++index) {
+            if ((vulkan.qf[index].flags & VK_QUEUE_VIDEO_DECODE_BIT_KHR) != 0 &&
+                vulkan.qf[index].num > 0) return true;
+        }
+        return false;
+    } else {
+        return vulkan.queue_family_decode_index >= 0 &&
+            vulkan.nb_decode_queues > 0;
+    }
+}
+
 } // namespace
+
+bool LinuxVulkanDevice::can_decode_video() const noexcept {
+    if (device_ == nullptr) return false;
+    const auto* context = reinterpret_cast<const AVHWDeviceContext*>(device_->data);
+    const auto* vulkan = static_cast<const AVVulkanDeviceContext*>(context->hwctx);
+    return vulkan != nullptr && has_decode_queue(*vulkan);
+}
 
 LinuxVulkanDevice::LinuxVulkanDevice(AVBufferRef* device,
     const std::array<std::uint8_t, 16>& uuid, std::string name) noexcept

@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 #
-# Linux build validation for the Linux port fork. This only builds what is
-# actually portable today: the platform-neutral part of src/Core and the policy
-# tests. The Windows-only targets are excluded by the CMake platform guards, so
-# this job intentionally does not attempt to build the application.
+# Linux build validation for the Linux port fork: builds Core, its tools and
+# tests, and the Qt mirroring app, then runs every test, the app's UI and input
+# tests included (offscreen). The Windows-only targets are excluded by the CMake
+# platform guards.
 name: Linux x64 build validation
 run-name: >-
   ${{ github.event_name == 'pull_request'
-      && format('Linux x64: build portable Core and run tests | PR #{0} | {1} -> {2}', github.event.pull_request.number, github.head_ref, github.base_ref)
-      || format('Linux x64: build portable Core and run tests | {0} | {1}', github.event_name, github.ref_name) }}
+      && format('Linux x64: build Core and app and run tests | PR #{0} | {1} -> {2}', github.event.pull_request.number, github.head_ref, github.base_ref)
+      || format('Linux x64: build Core and app and run tests | {0} | {1}', github.event_name, github.ref_name) }}
 
 on:
   push:
@@ -52,10 +52,12 @@ jobs:
       # vulkan, and the WP5 decode tool adds libavformat. The renderer is only
       # built here, never run: a hosted runner has no usable GPU, and
       # make_placebo_preview_renderer throws rather than pretending otherwise.
+      # Qt 6 (Gui, Qml, Quick, Quick Controls 2, Test) builds the app; the QML
+      # modules are what its UI test loads at run time.
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends --yes ninja-build libusb-1.0-0-dev libssl-dev libudev-dev libavcodec-dev libavutil-dev libswscale-dev libavformat-dev libpipewire-0.3-dev libplacebo-dev libvulkan-dev pkg-config
+          sudo apt-get install --no-install-recommends --yes ninja-build libusb-1.0-0-dev libssl-dev libudev-dev libavcodec-dev libavutil-dev libswscale-dev libavformat-dev libpipewire-0.3-dev libplacebo-dev libvulkan-dev pkg-config qt6-base-dev qt6-base-private-dev qt6-declarative-dev qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml-workerscript python3 python3-dbus python3-gi dbus
 
       - name: Configure
         env:
@@ -67,6 +69,9 @@ jobs:
 
       - name: Build
         run: cmake --build build/linux
+
+      - name: Check that the app was built
+        run: test -x build/linux/src/LinuxApp/iphonemirror
 
       - name: Test
         working-directory: build/linux

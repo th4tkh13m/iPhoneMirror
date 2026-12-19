@@ -157,73 +157,115 @@ The Linux build vendors no prebuilt binaries: every component below is either a
 system library resolved at build time or built from upstream source. See
 `docs/LINUX_PORT.md` for the fork's modification notice.
 
-## UxPlay
+## Linux build
 
-The Linux wireless receiver replaces the Windows-only vendored
-`airplay2dll.dll` with UxPlay's AirPlay receiver library, built from upstream
-source. UxPlay is GPL-3.0, which is compatible with this project's
-GPL-3.0-only license. UxPlay itself incorporates PlayFair (GPL-3.0) and
-llhttp (MIT); those notices travel with the UxPlay source tree.
+The Linux build links the libraries below dynamically from the distribution.
+The portable Linux package (`scripts/linux/make-portable.sh`) also copies the
+libraries the app loads that a desktop may lack (Qt, FFmpeg, libplacebo and
+their dependencies) into its `lib` folder, and their Debian copyright files into
+`share/doc/iphonemirror/third-party`. Each keeps its own license; they are
+loaded as ordinary shared libraries and can be replaced.
 
-- Project: https://github.com/FDH2/UxPlay
-- License: GNU General Public License v3.0
+### Qt 6
 
-## libplacebo
+The Linux app's interface (Qt Quick, Qt Quick Controls) and its D-Bus access for
+Bluetooth control.
+
+- Project: https://www.qt.io/
+- License: GNU Lesser General Public License v3 (also available under GPL v2
+  and v3)
+
+### FFmpeg libraries
+
+USB mirroring decodes H.264/HEVC and AAC/ALAC through FFmpeg's `libavcodec`,
+`libavutil`, `libswresample` and `libswscale`.
+
+- Project: https://ffmpeg.org/
+- License: GNU Lesser General Public License 2.1 or later, or GNU General
+  Public License 2 or later when the distribution builds it with GPL
+  components
+
+### Wi-Fi decoder (FFmpeg 8.1.2 with rPlayHub patches)
+
+`scripts/linux/setup-wireless.sh` builds `iphonemirror-wireless-decoder`, a
+separate executable, from FFmpeg 8.1.2 source (pinned by SHA-256) with
+`third_party/rplayhub/ffmpeg-rvra.patch` and
+`tools/linux_wireless/decoder.c`. It is configured with `--enable-gpl
+--enable-version3` and statically linked. The portable package ships it with
+`LICENSE.FFmpeg` and `LICENSE.rplayhub`.
+
+- FFmpeg: https://ffmpeg.org/releases/ffmpeg-8.1.2.tar.xz
+- rPlayHub: https://github.com/rPlayAI/rPlayHub at
+  `fe6a7a9f1cff431acfda142cd3564fc8e0e849a3`
+- License of the built decoder: GNU General Public License v3
+
+### usbmuxd and libimobiledevice
+
+The portable package ships a usbmuxd built by `scripts/linux/build-usbmuxd.sh`
+from pinned upstream commits, because usbmuxd 1.1.1 cannot coexist with screen
+capture. libplist, libimobiledevice-glue, libusbmuxd, libtatsu and
+libimobiledevice are linked into it statically. It is installed only when the
+user runs `setup-usbmuxd.sh`. The exact commits are in `SOURCES.txt` next to the
+binary, and the license files travel with it.
+
+- Projects: https://github.com/libimobiledevice
+- usbmuxd: GNU General Public License v2 or v3
+- libplist, libimobiledevice, libimobiledevice-glue, libusbmuxd, libtatsu:
+  GNU Lesser General Public License 2.1 or later
+
+### pymobiledevice3
+
+Control and Wi-Fi mirroring use the upstream touch bridge in `tools/bridge`,
+which runs on pymobiledevice3 11.3.1 and the packages pinned in
+`tools/bridge/requirements.txt`. They are downloaded from PyPI into a private
+environment by `scripts/linux/setup-control.sh`; neither the source tree nor the
+portable package contains them.
+
+- Project: https://github.com/doronz88/pymobiledevice3
+- License: GNU General Public License v3
+
+### libplacebo
 
 Used by the Linux preview renderer for NV12/P010 handling, colour management,
-PQ/HLG tone mapping and dmabuf import. Dynamically linked.
+PQ/HLG tone mapping and dmabuf import.
 
 - Project: https://code.videolan.org/videolan/libplacebo
 - License: GNU Lesser General Public License 2.1 or later
 
-## FFmpeg
-
-The Linux build decodes H.264/HEVC and AAC/ALAC through the distribution's
-FFmpeg libraries (`libavcodec`, `libavutil`, `libswresample`, `libswscale`)
-instead of the vendored Windows FFmpeg runtime. Dynamically linked.
-
-- Project: https://ffmpeg.org/
-- License: GNU Lesser General Public License 2.1 or later, depending on the
-  distribution's build configuration
-
-## libusb
+### libusb
 
 The Linux USB transport links against the distribution's libusb-1.0 rather
 than the vendored Windows headers, import library and DLL under
-`third_party/libusb/`. Dynamically linked.
+`third_party/libusb/`.
 
 - Project: https://github.com/libusb/libusb
 - License: GNU Lesser General Public License 2.1 or later
 
-## Avahi
+### OpenSSL libcrypto
 
-DNS-SD service registration and browsing use Avahi's `libdns_sd` compatibility
-layer, which replaces this project's Windows-only `DnsSdShim`. Dynamically
-linked.
+Hashes device serials for the log (SHA-256 with a per-process salt).
 
-- Project: https://github.com/avahi/avahi
-- License: GNU Lesser General Public License 2.1 or later
+- Project: https://www.openssl.org/
+- License: Apache License 2.0
 
-## PipeWire
+### PipeWire
 
 Audio playback on Linux uses PipeWire's client library in place of WASAPI.
-Dynamically linked.
 
 - Project: https://gitlab.freedesktop.org/pipewire/pipewire
 - License: MIT
 
-## systemd libudev
+### systemd libudev
 
 Linux USB device discovery uses libudev in place of SetupAPI and cfgmgr32.
-Dynamically linked.
 
 - Project: https://github.com/systemd/systemd
 - License: GNU Lesser General Public License 2.1 or later
 
-## Avalonia
+### Avalonia (prototype only)
 
-The Linux graphical shell replaces the Windows-only WPF and WPF-UI user
-interface with Avalonia, resolved as a NuGet dependency.
+`src/LinuxShell`, an early prototype of the Linux interface, uses Avalonia as a
+NuGet dependency. It is not built by default and not part of any package.
 
 - Project: https://github.com/AvaloniaUI/Avalonia
 - License: MIT

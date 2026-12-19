@@ -225,6 +225,7 @@ void CaptureController::watch() {
         last_frames_ = status.video_frames;
         progress_.restart();
         failures_ = 0;
+        mux_failures_ = 0;
     } else if (last_frames_ != 0 && status.audio_packets != last_audio_) {
         progress_.restart();
     }
@@ -243,7 +244,16 @@ void CaptureController::watch() {
         status.state == CaptureState::Stopped) {
         qWarning().noquote() << "session ended:" << message << "code"
             << status.error_code;
+        const bool lostConfiguration = message.contains(
+            QStringLiteral("stable QuickTime USB interface"));
+        mux_failures_ = lostConfiguration ? mux_failures_ + 1 : 0;
         stop(0);
+        if (mux_failures_ >= 2) {
+            show(tr("usbmuxd cannot start screen capture"),
+                tr("Your system's usbmuxd (1.1.1) takes the iPhone out of capture "
+                   "mode. Run \"sudo ./setup-usbmuxd.sh\" in the iPhone Mirror "
+                   "folder, then reconnect the cable."));
+        }
     } else if (last_frames_ == 0) {
         const int limit = status.state == CaptureState::Streaming
             ? NoPictureTimeoutMs : FirstFrameTimeoutMs;

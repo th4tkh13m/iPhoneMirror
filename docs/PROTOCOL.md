@@ -1,23 +1,27 @@
-# QuickTime iOS Screen Capture 协议分析
+# QuickTime iOS Screen Capture protocol analysis
 
-## 1. 结论摘要
+## 1. Summary
 
-QuickTime 有线投屏不是 AirPlay，也不是一个普通 Lockdown 服务。它由两条不同的 USB
-通道组成：
+QuickTime wired mirroring is not AirPlay, nor an ordinary lockdown service. It
+consists of two separate USB channels:
 
-1. **设备管理通道**：USBMux/Lockdown，用于 UDID、配对、设备名、ProductType、iOS 版本；
-2. **音视频通道**：iPhone 的隐藏 USB 配置，接口子类 `0x2A`，通过独立 bulk IN/OUT
-   端点交换 QuickTime/CoreMedia 私有协议。
+1. **Device management channel**: USBMux/lockdown, for the UDID, pairing,
+   device name, ProductType and iOS version;
+2. **Audio/video channel**: the iPhone's hidden USB configuration, interface
+   subclass `0x2A`, which exchanges the private QuickTime/CoreMedia protocol
+   over its own bulk IN/OUT endpoints.
 
-Windows 的关键难点不是 H264 解码，而是如何在不破坏 Apple 官方驱动的情况下发送
-vendor control request、切换隐藏配置并 claim `0x2A` 接口。
+The hard part on Windows is not H264 decoding but how to send the vendor
+control request, switch to the hidden configuration and claim the `0x2A`
+interface without breaking Apple's own driver.
 
-## 2. USB 配置与传输流程
+## 2. USB configuration and transport flow
 
-正常连接时，iPhone 暴露 vendor-specific (`bInterfaceClass = 0xFF`) 的 USBMux 接口，
-子类是 `0xFE`，包含一对 bulk IN/OUT 端点。
+On a normal connection the iPhone exposes a vendor-specific
+(`bInterfaceClass = 0xFF`) USBMux interface, subclass `0xFE`, with a pair of
+bulk IN/OUT endpoints.
 
-向设备发送以下 vendor control request：
+The host sends this vendor control request to the device:
 
 ```text
 bmRequestType = 0x40  (Host → Device, Vendor, Device)
@@ -27,23 +31,33 @@ wIndex        = 0x0002
 payload       = empty
 ```
 
-设备会重新枚举并增加隐藏配置。新配置中存在子类 `0x2A` 的接口和额外的 bulk IN/OUT
-端点，用于音视频协议；原 USBMux 端点仍然存在。关闭时发送相同请求但 `wIndex = 0`，
-然后切回 USBMux 配置。
+The device re-enumerates with an additional hidden configuration. The new
+configuration contains an interface of subclass `0x2A` and extra bulk IN/OUT
+endpoints used for the audio/video protocol; the original USBMux endpoints
+remain. To shut down, send the same request with `wIndex = 0`, then switch back
+to the USBMux configuration.
 
-iPhone18,3 / iOS 26.5.2 实测：激活前有 4 个 configuration，其中配置 4 还有一个
-子类 `0xFD` 的接口；发送激活请求后增加 configuration 5，真正的 QuickTime 接口为
-`class=0xFF, subclass=0x2A, interface=2`，bulk IN=`0x86`、OUT=`0x05`。因此不能把
-激活前的 `0xFD` 当作屏幕流接口。
+Measured on iPhone18,3 / iOS 26.5.2: before activation there are 4
+configurations, and configuration 4 has an extra interface of subclass `0xFD`;
+after the activation request configuration 5 appears, and the real QuickTime
+interface is `class=0xFF, subclass=0x2A, interface=2`, bulk IN=`0x86`,
+OUT=`0x05`. The `0xFD` interface seen before activation must therefore not be
+taken for the screen stream interface.
 
-Windows 参考仓库修改了 usbmuxd：发现设备后发送 `0x40/0x52/0/2`，并把它自己的
-usbmux TCP 监听端口改为 `37015` 以避开 Apple 官方的 `27015`。**37015 本身不传输
-音视频**；C++ 核心仍通过 libusb-win32 直接 claim `0x2A` 端点。
+The Windows reference repository modifies usbmuxd: when it finds a device it
+sends `0x40/0x52/0/2`, and it moves its own usbmux TCP listening port to
+`37015` to avoid Apple's `27015`. **Port 37015 itself carries no audio or
+video**; the C++ core still claims the `0x2A` endpoints directly through
+libusb-win32.
 
-## 3. USBMux 与设备信息
+On Linux the system usbmuxd is used over `/var/run/usbmuxd`; it must be a
+version that supports the capture ("Valeria") configuration. See
+[LINUX_APP.md](LINUX_APP.md).
 
-Apple 官方 Windows 服务通常在 `127.0.0.1:27015` 提供 usbmux plist 协议。
-每个请求包含 16 字节小端头：
+## 3. USBMux and device information
+
+Apple's own Windows service normally provides the usbmux plist protocol on
+`127.0.0.1:27015`. Every request has a 16-byte little-endian header:
 
 ```text
 uint32 totalLength
@@ -53,41 +67,52 @@ uint32 tag
 UTF-8 XML plist
 ```
 
-`ListDevices` 返回 DeviceID、SerialNumber/UDID、ConnectionType 等。随后发送 `Connect`，
-DeviceID 指定设备，PortNumber 是网络字节序的 iOS 端口。连接 62078 后，socket 变成
-Lockdown 隧道；Lockdown plist 使用 4 字节大端长度前缀。
+`ListDevices` returns the DeviceID, SerialNumber/UDID, ConnectionType and so
+on. A `Connect` follows, where DeviceID names the device and PortNumber is the
+iOS port in network byte order. After connecting to 62078 the socket becomes a
+lockdown tunnel; lockdown plists use a 4-byte big-endian length prefix.
 
-iPhoneMirror 当前使用：
+iPhoneMirror currently uses:
 
-- `ListDevices`：多设备和 UDID；
-- `ReadPairRecord`：判断主机是否存在配对记录；
-- Lockdown `GetValue`：DeviceName、ProductType、ProductVersion；
-- Lockdown 可访问性：辅助判断设备是否已解锁/信任。
+- `ListDevices`: multiple devices and UDIDs;
+- `ReadPairRecord`: whether the host has a pairing record;
+- lockdown `GetValue`: DeviceName, ProductType, ProductVersion;
+- lockdown reachability: a hint whether the device is unlocked and trusts the
+  host.
 
-配对记录存在不等于当前会话一定被设备接受，因此 UI 分开显示“有配对记录”和
-“Lockdown 可访问”。完整信任验证还需要读取 PairRecord、ValidatePair、StartSession
-并按响应启用 SSL。
+A pairing record existing does not mean the device will accept the current
+session, so the UI shows "pairing record present" and "lockdown reachable"
+separately. Full trust validation also needs to read the PairRecord, run
+ValidatePair and StartSession, and enable SSL as the response requires.
 
-## 4. 音视频会话状态机
+## 4. Audio/video session state machine
 
-claim QuickTime bulk 端点后，主机按如下顺序工作：
+After claiming the QuickTime bulk endpoints, the host proceeds in this order:
 
-1. 设备发送 `PING`，主机回复相同 PING；
-2. 设备发送 `SYNC/CWPA`，包含设备音频时钟引用；主机创建本地音频时钟并 `RPLY`；
-3. 主机发送 `ASYN/HPD1`，提供显示尺寸和 Valeria/演示模式能力；
-4. 主机发送 `ASYN/HPA1`，引用设备音频时钟并请求音频；
-5. 设备发送 `SYNC/AFMT`，通常是 48 kHz LPCM ASBD；主机回复 Error=0；
-6. 设备发送 `SYNC/CVRP`，含视频时钟引用、队列水位和首个 FormatDescription；
-7. 主机回复本地视频时钟，并发送 `ASYN/NEED`；
-8. 设备发送 SPRP、CLOK、TIME、TBAS、SRAT 等时钟/属性消息；
-9. 设备持续发送 `ASYN/FEED`（视频）和 `ASYN/EAT!`（音频）；
-10. 每收到一个 FEED，主机再次发送带设备视频时钟引用的 `NEED`，维持背压。
+1. The device sends `PING`; the host replies with the same PING;
+2. The device sends `SYNC/CWPA`, containing the device audio clock reference;
+   the host creates a local audio clock and sends `RPLY`;
+3. The host sends `ASYN/HPD1`, giving the display size and the Valeria/demo
+   mode capability;
+4. The host sends `ASYN/HPA1`, referencing the device audio clock and
+   requesting audio;
+5. The device sends `SYNC/AFMT`, normally a 48 kHz LPCM ASBD; the host replies
+   with Error=0;
+6. The device sends `SYNC/CVRP`, containing the video clock reference, queue
+   watermarks and the first FormatDescription;
+7. The host replies with its local video clock and sends `ASYN/NEED`;
+8. The device sends clock and property messages such as SPRP, CLOK, TIME, TBAS
+   and SRAT;
+9. The device keeps sending `ASYN/FEED` (video) and `ASYN/EAT!` (audio);
+10. For every FEED received, the host sends another `NEED` with the device
+    video clock reference, maintaining back-pressure.
 
-停止顺序是 HPA0、HPD0、处理 STOP/RPLY 与 RELS，然后释放接口、恢复 USBMux 配置。
+The stop sequence is HPA0, HPD0, handling STOP/RPLY and RELS, then releasing
+the interface and restoring the USBMux configuration.
 
-## 5. 包格式与字节序
+## 5. Packet format and byte order
 
-USB 音视频流是长度前缀帧：
+The USB audio/video stream consists of length-prefixed frames:
 
 ```text
 uint32_le totalLengthIncludingThisField
@@ -95,44 +120,49 @@ uint32_le magic
 ...
 ```
 
-Apple FourCC 数值使用显示顺序，例如 `ASYN = 0x6173796e`，但整数以小端写入，
-所以线上字节是 `6e 79 73 61`。固定抓包示例：
+Apple FourCC values use display order, for example `ASYN = 0x6173796e`, but the
+integer is written little-endian, so the bytes on the wire are `6e 79 73 61`.
+A fixed capture example:
 
 ```text
 10 00 00 00 67 6e 69 70 00 00 00 00 01 00 00 00
 | length=16 |   PING wire bytes  | zero       | one |
 ```
 
-主要消息：
+Main messages:
 
-- PING：握手；
-- SYNC：需要 RPLY，偏移 12 是 CWPA/AFMT/CVRP/CLOK/TIME/SKEW/STOP；
-- ASYN：不直接 RPLY，偏移 12 是 HPD1/HPA1/NEED/FEED/EAT!/SPRP 等；
-- RPLY：带 64-bit correlation id。
+- PING: handshake;
+- SYNC: needs an RPLY; offset 12 holds CWPA/AFMT/CVRP/CLOK/TIME/SKEW/STOP;
+- ASYN: no direct RPLY; offset 12 holds HPD1/HPA1/NEED/FEED/EAT!/SPRP and
+  others;
+- RPLY: carries a 64-bit correlation id.
 
-iPhoneMirror 的 `StreamDecoder` 允许任意 USB read 边界：一个 read 可包含半个包、一个包或
-多个包。Windows 参考实现只处理多个完整包，并对跨 read 的包标注 TODO，这是高码率下的
-稳定性风险。
+iPhoneMirror's `StreamDecoder` accepts arbitrary USB read boundaries: one read
+may contain half a packet, one packet or several packets. The Windows reference
+implementation only handles several complete packets and marks packets that
+span reads with a TODO, which is a stability risk at high bit rates.
 
-## 6. CoreMedia 序列化
+## 6. CoreMedia serialisation
 
-FEED/EAT 外层：
+FEED/EAT outer layer:
 
 ```text
 ASYN | clockRef | FEED/EAT! | uint32 sampleBufferLength | sbuf | chunks...
 ```
 
-`sbuf` 内部是连续的 `uint32_le length + uint32_le magic + payload`：
+Inside `sbuf` there is a sequence of
+`uint32_le length + uint32_le magic + payload`:
 
-- `opts`：OutputPresentationTimestamp（CMTime）；
-- `stia`：CMSampleTimingInfo 数组，每项是 Duration/PTS/DTS 三个 CMTime；
-- `sdat`：编码视频或 PCM 音频字节；
-- `nsmp`：sample 数量；
-- `ssiz`：sample 大小数组，单项可代表统一大小；
-- `fdsc`：CMFormatDescription；
-- `satt` / `sary`：sample attachments。
+- `opts`: OutputPresentationTimestamp (CMTime);
+- `stia`: array of CMSampleTimingInfo, each holding three CMTimes:
+  Duration/PTS/DTS;
+- `sdat`: encoded video or PCM audio bytes;
+- `nsmp`: number of samples;
+- `ssiz`: array of sample sizes; a single entry can stand for a uniform size;
+- `fdsc`: CMFormatDescription;
+- `satt` / `sary`: sample attachments.
 
-CMTime 为 24 字节小端结构：
+CMTime is a 24-byte little-endian structure:
 
 ```text
 int64 value
@@ -141,10 +171,12 @@ uint32 flags
 int64 epoch
 ```
 
-视频 fdsc 包含 `mdia=vide`、`vdim`、`codc=avc1`、`extn`。extn 的字典里可找到
-AVCDecoderConfigurationRecord，包含 NAL 长度字段宽度、SPS、PPS。
+The video fdsc contains `mdia=vide`, `vdim`, `codc=avc1` and `extn`. The extn
+dictionary holds the AVCDecoderConfigurationRecord, which contains the NAL
+length field width, SPS and PPS.
 
-音频 fdsc 包含 `mdia=soun` 和 40 字节 AudioStreamBasicDescription。上游真实夹具是：
+The audio fdsc contains `mdia=soun` and a 40-byte
+AudioStreamBasicDescription. The real upstream fixture is:
 
 ```text
 sampleRate       48000
@@ -157,76 +189,99 @@ channels         2
 bitsPerChannel   16
 ```
 
-因此 QuickTime 系统音频通常不是 AAC，而是未压缩的 48 kHz 双声道 16-bit PCM。输出 WAV
-只需要写 WAV 头；送 OBS 可通过 WASAPI/共享内存音频源，送 RTMP 时再编码 AAC。
+QuickTime system audio is therefore normally not AAC but uncompressed 48 kHz
+two-channel 16-bit PCM. WAV output only needs a WAV header; OBS can be fed
+through WASAPI or a shared-memory audio source, and RTMP needs AAC encoding.
 
-## 7. H264 流
+## 7. H264 stream
 
-视频 `sdat` 使用 AVCC：每个 NALU 前是大端长度（通常 4 字节），不是 Annex-B start code。
-解码流程：
+Video `sdat` uses AVCC: each NALU is preceded by a big-endian length (usually 4
+bytes), not an Annex-B start code. Decoding:
 
-1. 从 fdsc/AVCDecoderConfigurationRecord 提取 SPS/PPS 和 NAL 长度宽度；
-2. 将 sample 中的长度前缀逐个验证；
-3. Windows H264 MFT 要求 Annex-B；序列头中的 SPS/PPS 和每个 sample 的 NALU 都必须
-   改成带 `00 00 00 01` 起始码的形式，不能直接传 AVCDecoderConfigurationRecord；
-4. UDP/文件等 Annex-B 消费者使用相同转换；
-5. NAL type 5 是 IDR，可用于关键帧/重连检测。
+1. Extract SPS/PPS and the NAL length width from the
+   fdsc/AVCDecoderConfigurationRecord;
+2. Validate each length prefix in the sample;
+3. The Windows H264 MFT requires Annex-B: the SPS/PPS in the sequence header
+   and every NALU in each sample must be rewritten with `00 00 00 01` start
+   codes; the AVCDecoderConfigurationRecord cannot be passed directly;
+4. Annex-B consumers such as UDP or files use the same conversion;
+5. NAL type 5 is IDR and can be used for key frame and reconnect detection.
 
-HPD1 `DisplaySize` 是 QuickTime 主机能力/显示参数，不是可靠的 USB 编码分辨率控制。
-设备给出的真实 vdim 和 timing 才是最终源流分辨率/帧率；上游抓包示例为
-1126×2436、Duration=1/60。本项目 GUI 的 1080p/720p/540p 只限制 Windows 本地
-D3D11 渲染，不再改写 HPD1，也不会为切换档位重连 USB。
+The HPD1 `DisplaySize` is a QuickTime host capability/display parameter, not a
+reliable control of the USB encoding resolution. The real vdim and timing the
+device sends are the final source resolution and frame rate; the upstream
+capture example is 1126×2436 with Duration=1/60. The GUI's 1080p/720p/540p
+settings only cap local D3D11 rendering on Windows; they no longer rewrite HPD1
+and never reconnect USB to switch settings.
 
-有线会话将 HPD1 明确分为三种按设备保存的模式：
+Wired sessions split HPD1 into three modes, saved per device:
 
-- A 演示模式（默认）：发送 `Valeria=true + 原生 DisplaySize` 以启动视频，但不执行
-  后续显示重配；代价是 iOS 状态栏日期、时间和电量使用演示值；
-- B AirPlay 实验模式：发送 `Valeria=false + DisplaySize`，默认使用型号原生尺寸，
-  并保留首帧探测、横竖屏识别及 HPD0/HPD1 自适应重配；高级模式可覆盖初始尺寸；
-- C 爱思兼容模式：发送 `Valeria=false + DisplaySize=1565×1565`，不进行自适应重配，
-  以固定协商换取兼容性，但会降低源画面清晰度。
+- A, demo mode (default): sends `Valeria=true + native DisplaySize` to start
+  video, without the later display reconfiguration; the cost is that the iOS
+  status bar shows demo values for date, time and battery;
+- B, AirPlay experimental mode: sends `Valeria=false + DisplaySize`, by default
+  the model's native size, and keeps first-frame probing, orientation detection
+  and adaptive HPD0/HPD1 reconfiguration; advanced mode can override the
+  initial size;
+- C, i4-compatible mode: sends `Valeria=false + DisplaySize=1565×1565` without
+  adaptive reconfiguration, trading a fixed negotiation for compatibility at
+  the cost of a less sharp source picture.
 
-## 8. Windows 重新设计
+## 8. Windows redesign
 
-不直接移植参考实现，原因：
+The reference implementation is not ported directly, because:
 
-- libusb-win32 代码和驱动较旧，直接替换 Apple 驱动会破坏正常设备功能；
-- 参考读取器无法重组跨 USB read 的大包；
-- CoreMedia 解析使用未对齐裸指针，多个长度未先验证；
-- SPS/PPS 提取存在小数组下溢和字段命名相反的问题；
-- 线程状态与错误传播不足，不适合 GUI/多设备生产环境；
-- HPD1 分辨率硬编码为 2160×3840，不代表实际输出能力。
+- the libusb-win32 code and driver are old, and replacing Apple's driver
+  outright breaks normal device functions;
+- the reference reader cannot reassemble large packets that span USB reads;
+- the CoreMedia parsing uses unaligned raw pointers, and several lengths are
+  not validated first;
+- SPS/PPS extraction has a small-array underflow and swapped field names;
+- thread state and error propagation are insufficient for a GUI/multi-device
+  production environment;
+- the HPD1 resolution is hard-coded to 2160×3840, which does not reflect the
+  real output capability.
 
-iPhoneMirror 的设计：
+iPhoneMirror's design:
 
-- Apple 官方 27015 只负责发现、配对、Lockdown；
-- 单独的 QtUsbTransport 负责 control request 和 `0x2A` bulk 端点，具体驱动后端可替换；
-- 每设备独立 CaptureSession 和取消令牌；
-- 所有长度、乘法、偏移在读取前验证，并设置包上限；
-- H264 当前交给 Media Foundation 解码为 NV12，再按需转 BGRA 给 WPF；D3D11 共享纹理是后续优化；
-- 音频保留 PCM，输出层按需 WAV/AAC；
-- OBS 第一期使用稳定窗口，之后再做 Media Foundation Virtual Camera。
+- Apple's own 27015 only handles discovery, pairing and lockdown;
+- a separate QtUsbTransport handles the control request and the `0x2A` bulk
+  endpoints, with a replaceable driver backend;
+- each device has its own CaptureSession and cancellation token;
+- every length, multiplication and offset is validated before reading, with a
+  packet size limit;
+- H264 is decoded by Media Foundation to NV12 and rendered with D3D11 (FFmpeg
+  and libplacebo on Linux);
+- audio stays PCM, and the output layer produces WAV/AAC as needed;
+- OBS uses a stable window first, then a Media Foundation Virtual Camera.
 
-普通 WinUSB/libusbK 不能作为最终答案：libusb 官方 Windows 文档明确列出，WinUSB 和
-libusbK 无法把设备切换到非第一个 configuration，而 QuickTime 正依赖动态增加的后续
-configuration。已知可行的 libusb0 过滤模式也被官方标为问题较多；UsbDk 同样有稳定性
-警告。因此驱动选择必须以真机压力测试、签名和回滚为准，不能仅凭 API 可编译就宣称完成。
+Plain WinUSB/libusbK cannot be the final answer: libusb's official Windows
+documentation states that WinUSB and libusbK cannot switch a device to a
+configuration other than the first, and QuickTime depends on exactly such a
+dynamically added later configuration. The libusb0 filter mode known to work is
+also marked as problematic upstream, and UsbDk carries stability warnings too.
+The driver choice must therefore rest on real-device stress tests, signing and
+rollback, not merely on the API compiling.
 
-参考：https://github.com/libusb/libusb/wiki/Windows
+Reference: https://github.com/libusb/libusb/wiki/Windows
 
-## 9. 兼容性风险
+## 9. Compatibility risks
 
-协议是逆向结果，不是 Apple 公共 API。Apple 可以在任意 iOS 版本更改 vendor request、
-USB descriptor、消息字段或编码格式。原项目发布说明主要停留在 2020 年，Windows 仓库
-虽在 2025 年发布，但没有公开的 iPhone 15/16/17 + iOS 17/18/26 自动化矩阵。
+The protocol is reverse-engineered, not a public Apple API. Apple can change
+the vendor request, USB descriptors, message fields or encoding in any iOS
+version. The original project's release notes mostly stop in 2020, and
+although the Windows repository was released in 2025, there is no public
+automated matrix of iPhone 15/16/17 with iOS 17/18/26.
 
-因此每个目标系统必须做真机回归：连接/重枚举、锁屏/解锁、横竖屏、60fps、来电/音频
-路由、应用 DRM、长时间运行、拔线重连、多设备与睡眠恢复。
+Every target system therefore needs real-device regression testing:
+connection/re-enumeration, lock/unlock, portrait/landscape, 60 fps, incoming
+calls/audio routing, app DRM, long runs, unplug/reconnect, multiple devices and
+resume from sleep.
 
-## 10. 一手资料
+## 10. Primary sources
 
-- 原始实现与测试夹具：https://github.com/danielpaulus/quicktime_video_hack
-- 作者技术文档：https://github.com/danielpaulus/quicktime_video_hack/blob/main/doc/technical_documentation.md
-- Windows C++ 参考：https://github.com/chotgpt/quicktime_video_hack_windows
-- libimobiledevice：https://github.com/libimobiledevice/libimobiledevice
-- usbmuxd：https://github.com/libimobiledevice/usbmuxd
+- Original implementation and test fixtures: https://github.com/danielpaulus/quicktime_video_hack
+- Author's technical documentation: https://github.com/danielpaulus/quicktime_video_hack/blob/main/doc/technical_documentation.md
+- Windows C++ reference: https://github.com/chotgpt/quicktime_video_hack_windows
+- libimobiledevice: https://github.com/libimobiledevice/libimobiledevice
+- usbmuxd: https://github.com/libimobiledevice/usbmuxd

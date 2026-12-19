@@ -24,6 +24,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <format>
 #include <stdexcept>
@@ -38,6 +39,53 @@ namespace {
 // The layout the importer expects to find the image in. TRANSFER_SRC_OPTIMAL is
 // what the S3 spike established works with Avalonia's importer.
 constexpr VkImageLayout SharedLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+
+// One queue family the shared FFmpeg device created queues in.
+struct SharedQueueFamily {
+    std::uint32_t index = 0;
+    std::uint32_t count = 0;
+    VkQueueFlags flags = 0;
+};
+
+// FFmpeg 7.1 (libavutil 59.34) describes the device's queues as a list of
+// families with their capabilities. Older releases, such as the FFmpeg 6.1 that
+// Ubuntu 24.04 and Debian 13 ship, expose one field per role instead; the role
+// implies the capabilities the family was chosen for. The context type is a
+// template parameter so that only the branch matching the installed headers is
+// instantiated.
+template <typename Context>
+[[nodiscard]] std::vector<SharedQueueFamily> queue_families(const Context& vulkan) {
+    std::vector<SharedQueueFamily> families;
+    if constexpr (requires { vulkan.nb_qf; vulkan.qf[0].idx; }) {
+        for (int index = 0; index < vulkan.nb_qf; ++index) {
+            const auto& family = vulkan.qf[index];
+            families.push_back({static_cast<std::uint32_t>(family.idx),
+                static_cast<std::uint32_t>(family.num),
+                static_cast<VkQueueFlags>(family.flags)});
+        }
+    } else {
+        const auto add = [&families](int index, int count, VkQueueFlags flags) {
+            if (index < 0 || count <= 0) return;
+            families.push_back({static_cast<std::uint32_t>(index),
+                static_cast<std::uint32_t>(count), flags});
+        };
+        add(vulkan.queue_family_index, vulkan.nb_graphics_queues,
+            VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT);
+        add(vulkan.queue_family_comp_index, vulkan.nb_comp_queues,
+            VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT);
+        add(vulkan.queue_family_tx_index, vulkan.nb_tx_queues,
+            VK_QUEUE_TRANSFER_BIT);
+    }
+    return families;
+}
+
+// libplacebo 7 lets the importer pass the queue creation flags; libplacebo 6
+// has no such field and assumes none were used.
+template <typename Queue, typename Context>
+void set_queue_flags(Queue& queue, const Context& vulkan) noexcept {
+    if constexpr (requires { queue.flags = vulkan.queue_flags; })
+        queue.flags = vulkan.queue_flags;
+}
 
 [[nodiscard]] pl_color_primaries map_primaries(
     coremedia::ColorPrimaries value) noexcept {
@@ -111,6 +159,11 @@ public:
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(vulkan_->phys_device, &properties);
         device_name_ = properties.deviceName;
+        // A software rasteriser (Mesa's lavapipe) gets the single-pass path: the
+        // multi-pass scalers cost far more on a CPU, and on lavapipe with
+        // libplacebo 6 they also produce stray lines at some downscales.
+        render_params_ = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU
+            ? &pl_render_fast_params : &pl_render_default_params;
 
         struct pl_tex_params target_params = {};
         target_params.w = static_cast<int>(width_);
@@ -127,9 +180,13 @@ public:
         // Exportable when the platform allows it. Not fatal if it does not: the
         // readback path is what the acceptance tool uses, and a machine that
         // cannot share a Vulkan image should say so rather than refuse to render.
+        // Some drivers (Mesa's lavapipe, several virtual GPUs) export memory
+        // but not semaphores. The image is still shared then, and the handover
+        // is synchronised on the host instead; see export_surface.
         const bool can_export = exportable &&
-            (vulkan_->gpu->export_caps.tex & PL_HANDLE_FD) != 0 &&
-            (vulkan_->gpu->export_caps.sync & PL_HANDLE_FD) != 0;
+            (vulkan_->gpu->export_caps.tex & PL_HANDLE_FD) != 0;
+        host_synchronized_ = can_export &&
+            (vulkan_->gpu->export_caps.sync & PL_HANDLE_FD) == 0;
         if (can_export) target_params.export_handle = PL_HANDLE_FD;
         target_ = pl_tex_create(vulkan_->gpu, &target_params);
         if (target_ == nullptr) {
@@ -178,16 +235,17 @@ private:
 
         // The first family with the capability that also has `without` unset,
         // falling back to any family with the capability.
-        const auto queue = [vulkan](VkQueueFlags wanted, VkQueueFlags without) {
+        const auto families = queue_families(*vulkan);
+        const auto queue = [vulkan, &families](VkQueueFlags wanted,
+                                               VkQueueFlags without) {
             pl_vulkan_queue result{};
             for (const bool strict : {true, false}) {
-                for (int index = 0; index < vulkan->nb_qf; ++index) {
-                    const auto& family = vulkan->qf[index];
+                for (const auto& family : families) {
                     if ((family.flags & wanted) == 0 ||
                         (strict && (family.flags & without) != 0)) continue;
-                    result.index = static_cast<std::uint32_t>(family.idx);
-                    result.count = static_cast<std::uint32_t>(family.num);
-                    result.flags = vulkan->queue_flags;
+                    result.index = family.index;
+                    result.count = family.count;
+                    set_queue_flags(result, *vulkan);
                     return result;
                 }
             }
@@ -206,7 +264,7 @@ private:
         params.queue_transfer = queue(VK_QUEUE_TRANSFER_BIT,
             VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
         params.features = &vulkan->device_features;
-#if FF_API_VULKAN_SYNC_QUEUES
+#if !defined(FF_API_VULKAN_SYNC_QUEUES) || FF_API_VULKAN_SYNC_QUEUES
         // Decoding and rendering submit from different threads, so both must
         // take the same queue locks. FFmpeg deprecates these callbacks in favour
         // of VK_KHR_internally_synchronized_queues and leaves them null when
@@ -346,8 +404,7 @@ private:
         // undoes it so the diagnostic path still returns top-down rows.
         std::swap(target.crop.y0, target.crop.y1);
 
-        if (!pl_render_image(renderer_, &image, &target,
-                &pl_render_default_params)) {
+        if (!pl_render_image(renderer_, &image, &target, render_params_)) {
             return fail("pl_render_image failed");
         }
 
@@ -359,13 +416,30 @@ private:
             hold.tex = target_;
             hold.layout = SharedLayout;
             hold.qf = VK_QUEUE_FAMILY_IGNORED;
-            hold.semaphore.sem = render_completed_;
+            if (host_synchronized_) {
+                hold.semaphore.sem = host_done_;
+                hold.semaphore.value = ++host_value_;
+            } else {
+                hold.semaphore.sem = render_completed_;
+            }
             if (!pl_vulkan_hold_ex(vulkan_->gpu, &hold))
                 return fail("pl_vulkan_hold_ex failed");
             held_ = true;
             // A binary semaphore may only be waited on once its signal has been
             // submitted, so hand the work to the GPU before returning.
             pl_gpu_flush(vulkan_->gpu);
+            if (host_synchronized_) {
+                // No semaphore crosses to the importer, so the image must be
+                // finished before it is told about it.
+                VkSemaphoreWaitInfo wait{};
+                wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+                wait.semaphoreCount = 1;
+                wait.pSemaphores = &host_done_;
+                wait.pValues = &host_value_;
+                constexpr std::uint64_t FiveSeconds = 5'000'000'000ULL;
+                if (vkWaitSemaphores(vulkan_->device, &wait, FiveSeconds) !=
+                    VK_SUCCESS) return fail("the preview render did not finish");
+            }
         }
         return true;
     }
@@ -472,6 +546,19 @@ private:
     // target, plus one semaphore in each direction. The pair is what makes the
     // handover safe: without them an importer would sample a half-drawn image.
     void export_surface() noexcept {
+        if (host_synchronized_) {
+            // The renderer waits for its own render on the host, and the
+            // importer finishes its copy before the next present; both
+            // descriptors are -1 to tell the importer so.
+            struct pl_vulkan_sem_params timeline = {};
+            timeline.type = VK_SEMAPHORE_TYPE_TIMELINE;
+            timeline.initial_value = 0;
+            host_done_ = pl_vulkan_sem_create(vulkan_->gpu, &timeline);
+            if (host_done_ == VK_NULL_HANDLE) return;
+            fill_exported();
+            exported_.valid = exported_.memory_fd >= 0;
+            return;
+        }
         struct pl_vulkan_sem_params semaphore_params = {};
         semaphore_params.type = VK_SEMAPHORE_TYPE_BINARY;
         semaphore_params.export_handle = PL_HANDLE_FD;
@@ -481,7 +568,12 @@ private:
         semaphore_params.out_handle = &available_handle_;
         available_ = pl_vulkan_sem_create(vulkan_->gpu, &semaphore_params);
         if (available_ == VK_NULL_HANDLE) return;
+        fill_exported();
+        exported_.valid = exported_.memory_fd >= 0 &&
+            exported_.render_completed_fd >= 0 && exported_.available_fd >= 0;
+    }
 
+    void fill_exported() noexcept {
         // The importer needs the exact VkFormat rather than a guess derived from
         // the layout, and unwrapping is how libplacebo reports it.
         VkFormat vk_format{};
@@ -497,8 +589,6 @@ private:
         exported_.height = height_;
         exported_.vk_format = static_cast<std::uint32_t>(vk_format);
         exported_.vk_usage = static_cast<std::uint32_t>(vk_usage);
-        exported_.valid = exported_.memory_fd >= 0 &&
-            exported_.render_completed_fd >= 0 && exported_.available_fd >= 0;
     }
 
     void destroy() noexcept {
@@ -508,6 +598,8 @@ private:
                 pl_vulkan_sem_destroy(vulkan_->gpu, &render_completed_);
             if (available_ != VK_NULL_HANDLE)
                 pl_vulkan_sem_destroy(vulkan_->gpu, &available_);
+            if (host_done_ != VK_NULL_HANDLE)
+                pl_vulkan_sem_destroy(vulkan_->gpu, &host_done_);
         }
         destroy_textures();
     }
@@ -535,6 +627,11 @@ private:
     VkSemaphore render_completed_{VK_NULL_HANDLE};
     VkSemaphore available_{VK_NULL_HANDLE};
     bool held_{};
+    const pl_render_params* render_params_{&pl_render_default_params};
+    // Set when the driver shares memory but not semaphores.
+    bool host_synchronized_{};
+    VkSemaphore host_done_{VK_NULL_HANDLE};
+    std::uint64_t host_value_{};
     pl_handle render_completed_handle_{.fd = -1};
     pl_handle available_handle_{.fd = -1};
     ExportedSurface exported_;

@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
 """
-USB 直连 iPhone 触控桥接器。
+Touch bridge for an iPhone connected directly over USB.
 
-完全独立运行，不需要安装其他控制软件。
-基于开源 pymobiledevice3 + userspace TCP 隧道（无需管理员）。
+Runs entirely on its own; no other control software is needed.
+Built on the open-source pymobiledevice3 and a user-space TCP tunnel (no
+administrator rights needed).
 
-stdin  : 4 字节 little-endian 长度 + UTF-8 JSON touch_batch
-stdout : JSON-lines 生命周期事件
+stdin  : 4-byte little-endian length + UTF-8 JSON touch_batch
+stdout : JSON-lines lifecycle events
 
-frame 格式:
+Frame format:
   {"schema":"iphoneMirror.touch.v2","kind":"touch_batch","seq":N,
    "timestampNs":...,"points":[{"pointerId":1,"action":"down|move|up",
    "normalizedX":0.5,"normalizedY":0.5}, ...]}
 
-诚实行为:
-   - startmediastream 返回 9021 时，验证 Universal HID 后尝试 direct 路径；
-     没有 mainTouchscreen surface 时绝不伪造触控成功。
-  - 任何会话异常立即发 error 事件并退出，触点强制释放。
+Honest behaviour:
+  - When startmediastream returns 9021, verify Universal HID and then try the
+    direct path; never fake touch success when there is no mainTouchscreen
+    surface.
+  - Any session error immediately emits an error event and exits, with all
+    touch points forcibly released.
 """
 
 from __future__ import annotations
@@ -2425,9 +2428,10 @@ def decode_button_event(message: dict) -> tuple[int, int, int, str]:
 
 
 class FiveSlotStateMachine:
-    """逻辑触点 ID → 固定 slot 0..4，最多 5 点同触。
+    """Maps logical touch IDs to fixed slots 0..4; at most 5 simultaneous touches.
 
-    每帧携带全部活动触点；省略活动触点会被设备解释为释放。
+    Every frame carries all active touches; the device treats an omitted active
+    touch as released.
     """
 
     def __init__(self) -> None:
@@ -2634,7 +2638,7 @@ class BridgeChannel:
 
 
 class TouchSession:
-    """USB → CoreDevice 隧道 → RSD → Universal HID 会话。"""
+    """USB → CoreDevice tunnel → RSD → Universal HID session."""
 
     def __init__(self, ipc: BridgeChannel, rate_hz: int, udid: Optional[str] = None,
                  transport: str = 'usb', ddi_dir: Optional[Path] = None,
@@ -3052,27 +3056,27 @@ class TouchSession:
 
     async def _emit_status(self, code: str, **fields) -> None:
         await self.ipc.emit({'event': 'status', 'code': code, 'message': {
-            'connecting_device': f'正在建立{self.transport_mode_name}设备会话',
-            'checking_developer_environment': '正在检查开发者模式和开发者镜像',
-            'mounting_developer_image': '正在准备开发者镜像',
-            'testing_developer_image_sources': '正在检查 GitHub 开发者镜像下载',
-            'downloading_developer_image': '正在下载并校验开发者镜像',
-            'remounting_developer_image': '正在刷新不兼容的开发者镜像',
-            'checking_developer_image_ticket': '正在检查设备上的开发者镜像签名',
-            'personalizing_developer_image': '正在向 Apple 请求开发者镜像签名',
-            'uploading_developer_image': '正在向设备传输开发者镜像',
-            'activating_developer_image': '正在设备上挂载开发者镜像',
-            'verifying_developer_image': '正在验证开发者镜像挂载结果',
-            'switching_developer_image': '当前镜像不可用，正在尝试其他兼容镜像',
-            'discovering_wireless_device': '正在通过 RemotePairing 发现无线设备',
-            'capture_mux_ready': '正在通过镜像共存 USB 通道连接设备',
-            'initializing_touch': '正在初始化触控通道',
-            'terminated': 'USB 触控会话已结束',
+            'connecting_device': f'Opening the {self.transport_mode_name} device session',
+            'checking_developer_environment': 'Checking Developer Mode and the developer disk image',
+            'mounting_developer_image': 'Preparing the developer disk image',
+            'testing_developer_image_sources': 'Checking the developer disk image download from GitHub',
+            'downloading_developer_image': 'Downloading and verifying the developer disk image',
+            'remounting_developer_image': 'Replacing an incompatible developer disk image',
+            'checking_developer_image_ticket': 'Checking the developer disk image signature on the device',
+            'personalizing_developer_image': 'Requesting a developer disk image signature from Apple',
+            'uploading_developer_image': 'Transferring the developer disk image to the device',
+            'activating_developer_image': 'Mounting the developer disk image on the device',
+            'verifying_developer_image': 'Verifying that the developer disk image is mounted',
+            'switching_developer_image': 'This image is unusable; trying another compatible image',
+            'discovering_wireless_device': 'Discovering wireless devices through RemotePairing',
+            'capture_mux_ready': 'Connecting to the device through the USB channel shared with mirroring',
+            'initializing_touch': 'Initializing the touch channel',
+            'terminated': 'The USB touch session has ended',
         }.get(code, code), **fields})
 
     @property
     def transport_mode_name(self) -> str:
-        return '无线' if self.transport_mode == 'wireless' else 'USB'
+        return 'wireless' if self.transport_mode == 'wireless' else 'USB'
 
     async def connect(self) -> None:
         await self._emit_status('connecting_device')
@@ -4625,7 +4629,7 @@ class TouchSession:
         })
 
     async def _open_gate(self) -> None:
-        """尝试 startmediastream 持有 backboardd auth gate。
+        """Try to hold the backboardd auth gate with startmediastream.
 
         iOS < 27.0 may return 9021.  The caller can fall back to a direct
         Universal HID session when that service is actually available.
@@ -6229,9 +6233,10 @@ class TouchSession:
                             await self.indigo.send_button(page, code, 2)
 
     async def _release_hid_state(self) -> None:
-        # 强制释放所有触点（异常清理）。失效 HID 可能不响应；不要让
-        # 逐个释放报告阻塞 usbmux 接口的释放，否则下一次控制重连会在
-        # 旧桥仍持有接口时开始 VERSION 握手。
+        # Force-release every touch point (error cleanup). A dead HID may not
+        # answer; do not let the per-touch release reports hold up releasing the
+        # usbmux interface, or the next control reconnect starts its VERSION
+        # handshake while the old bridge still holds the interface.
         async def release_hid_state() -> None:
             if self.hid is None:
                 return
@@ -6536,7 +6541,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('--rate-hz', type=int, default=120)
     parser.add_argument('--hide-native-keyboard', action='store_true',
-                        help='连接外部键盘并隐藏手机原生输入法；默认显示')
+                        help='Attach an external keyboard and hide the device\'s on-screen keyboard; shown by default')
     parser.add_argument('--replay-media', type=Path)
     parser.add_argument('--media-pipe')
     parser.add_argument('--replay-speed', type=float, default=1.0)
@@ -6545,26 +6550,26 @@ def main() -> int:
     parser.add_argument('--preview-size', nargs=2, type=int, metavar=('WIDTH', 'HEIGHT'),
                         help='Match a built-in display to the preview when active display data is unavailable')
     parser.add_argument('--ddi-dir', type=Path, default=None,
-                        help='仅在未挂载镜像时使用此本地 Personalized DDI 目录')
+                        help='Use this local Personalized DDI folder, only when no image is mounted')
     transport = parser.add_mutually_exclusive_group()
     transport.add_argument('--usb', action='store_const', const='usb',
-                           dest='transport', help='仅连接物理 USB 设备（默认）')
+                           dest='transport', help='Connect only to a physical USB device (default)')
     transport.add_argument('--wireless', action='store_const', const='wireless',
-                           dest='transport', help='仅连接已通过 usbmux 配对的无线设备')
+                           dest='transport', help='Connect only to a wireless device paired through usbmux')
     parser.add_argument('--enable-wifi-sync', action='store_true',
-                        help='通过 USB 为指定设备启用 Apple Wi-Fi 同步')
+                        help='Turn on Apple Wi-Fi sync for the given device over USB')
     parser.add_argument('--device-action', choices=('restart', 'shutdown'),
-                        help='对指定的受信任 USB 设备执行一次重启或关机操作')
+                        help='Restart or shut down the given trusted USB device once')
     parser.add_argument('--shared-files', action='store_true',
-                        help='通过 JSON 请求列出或写入指定受信任设备的 App 共享文档')
+                        help='List or write app shared documents on the given trusted device through JSON requests')
     parser.add_argument('--ipa-signing', action='store_true', help='Local JSON IPA signing worker; no device access')
     parser.add_argument('--ipa-workspace', type=Path, help='Host-owned temporary signing directory')
     parser.add_argument('--check-runtime', action='store_true',
-                        help='验证反控运行时依赖，不连接设备')
+                        help='Check the control runtime dependencies without connecting to a device')
     parser.add_argument('--observe-orientation', action='store_true',
-                        help='只读查询镜像设备的系统界面方向，不启动反控或开发者服务')
+                        help='Read the mirrored device\'s interface orientation without starting control or developer services')
     parser.add_argument('--check-setup', action='store_true',
-                        help='只读检查指定设备的现有信任、开发者模式及无线控制设置')
+                        help='Read-only check of the given device\'s trust, Developer Mode and wireless control setup')
     parser.set_defaults(transport='usb')
     parser.add_argument('--discover-paired-devices', action='store_true',
                         help='Read-only LAN inventory using existing pairing records; JSON request on stdin')
@@ -6644,9 +6649,13 @@ def main() -> int:
             'pymobiledevice3.services.mobile_image_mounter',
             'pymobiledevice3.services.cryptexd',
             'pymobiledevice3.services.diagnostics',
-            'developer_disk_image', 'pyimg4', 'qh3', 'pytun_pmd3.wintun',
+            'developer_disk_image', 'pyimg4', 'qh3',
             'usb.backend.libusb0', 'usb.backend.libusb1',
         )
+        # The Wintun driver binding loads WinDLL and exists only on Windows;
+        # the user-space tunnel used elsewhere needs no TUN device.
+        if sys.platform == 'win32':
+            modules += ('pytun_pmd3.wintun',)
         for module in modules:
             importlib.import_module(module)
         from bridge_runtime_check import check_runtime_functionality

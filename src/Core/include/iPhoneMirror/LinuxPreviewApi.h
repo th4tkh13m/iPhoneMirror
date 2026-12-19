@@ -26,6 +26,10 @@ namespace iPhoneMirror {
 struct LinuxPreviewSurface {
     std::int32_t valid;
     std::int32_t memory_fd;
+    // Both are -1 on a driver that cannot export semaphores. The handover is
+    // then synchronised on the host: im_linux_preview_present_* returns once
+    // the image is finished, and the importer must be done reading it before
+    // it presents again.
     std::int32_t render_completed_fd;
     std::int32_t available_fd;
     std::uint32_t width;

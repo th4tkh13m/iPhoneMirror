@@ -54,6 +54,8 @@ private:
     VkCommandBuffer commands_{};
     VkFence fence_{};
     bool copied_{};
+    // The driver shares no semaphores: each copy finishes before returning.
+    bool host_synchronized_{};
 
     [[nodiscard]] std::uint32_t device_local_type(std::uint32_t allowed) const noexcept;
     [[nodiscard]] bool import_semaphore(int source_fd, VkSemaphore& semaphore,

@@ -38,6 +38,14 @@ else()
     target_compile_options(iPhoneMirror.CompileOptions INTERFACE
         -Wall -Wextra -Wno-missing-field-initializers
         -finput-charset=UTF-8 -fexec-charset=UTF-8)
+    # GCC 12 and 13 report copies of an empty std::vector<unsigned char> as
+    # out-of-bounds once inlined at -O2 (GCC bug 107852 and duplicates); the
+    # warning fires inside libstdc++ and has no fix on our side.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+       CMAKE_CXX_COMPILER_VERSION VERSION_LESS 14)
+        target_compile_options(iPhoneMirror.CompileOptions INTERFACE
+            -Wno-array-bounds)
+    endif()
 endif()
 
 add_subdirectory(src/Core)

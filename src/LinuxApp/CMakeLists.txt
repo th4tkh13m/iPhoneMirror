@@ -3,10 +3,10 @@
 # The Qt Quick mirroring window. Skipped, not failed, when Qt is absent so a
 # headless build of Core and its tools keeps working.
 
-find_package(Qt6 6.6 QUIET COMPONENTS Gui Qml Quick QuickControls2)
+find_package(Qt6 6.4 QUIET COMPONENTS Gui Qml Quick QuickControls2 DBus)
 find_package(Vulkan QUIET)
 if(NOT Qt6_FOUND OR NOT Vulkan_FOUND)
-    message(STATUS "LinuxApp: Qt 6.6+ or Vulkan not found; skipping the window")
+    message(STATUS "LinuxApp: Qt 6.4+ or Vulkan not found; skipping the window")
     return()
 endif()
 
@@ -15,6 +15,8 @@ qt_standard_project_setup()
 
 qt_add_executable(iPhoneMirror.LinuxApp
     main.cpp
+    BluetoothControl.cpp
+    BluetoothControl.h
     CaptureController.cpp
     CaptureController.h
     InputController.cpp
@@ -38,6 +40,7 @@ target_compile_definitions(iPhoneMirror.LinuxApp PRIVATE
 target_link_libraries(iPhoneMirror.LinuxApp PRIVATE
     iPhoneMirror.CompileOptions
     iPhoneMirror.Core
+    Qt6::DBus
     Qt6::Gui
     Qt6::Qml
     Qt6::Quick
@@ -63,7 +66,7 @@ install(FILES "${IPHONEMIRROR_WIRELESS_DIR}/wireless_bridge.py"
     DESTINATION ${CMAKE_INSTALL_DATADIR}/iphonemirror/linux_wireless)
 
 # Controls and notices, run headless against stand-ins for session and picture.
-find_package(Qt6 6.6 QUIET COMPONENTS Test)
+find_package(Qt6 6.4 QUIET COMPONENTS Test)
 if(IPHONEMIRROR_BUILD_TESTS AND Qt6Test_FOUND)
     qt_add_executable(iPhoneMirror.LinuxApp.UiTests tests/UiTests.cpp)
     qt_add_resources(iPhoneMirror.LinuxApp.UiTests "ui_under_test" PREFIX "/ui"
@@ -96,4 +99,30 @@ if(IPHONEMIRROR_BUILD_TESTS AND Qt6Test_FOUND)
     add_test(NAME LinuxAppInputTests COMMAND iPhoneMirror.LinuxApp.InputTests)
     set_tests_properties(LinuxAppInputTests PROPERTIES ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen")
+endif()
+
+# The Bluetooth keyboard and mouse: its reports and pointer arithmetic, and the
+# whole exchange with BlueZ against a stand-in on a private session bus.
+if(IPHONEMIRROR_BUILD_TESTS AND Qt6Test_FOUND)
+    qt_add_executable(iPhoneMirror.LinuxApp.BluetoothTests
+        tests/BluetoothTests.cpp BluetoothControl.cpp BluetoothControl.h
+        InputController.cpp InputController.h)
+    set_target_properties(iPhoneMirror.LinuxApp.BluetoothTests PROPERTIES AUTOMOC ON)
+    target_include_directories(iPhoneMirror.LinuxApp.BluetoothTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(iPhoneMirror.LinuxApp.BluetoothTests PRIVATE
+        IPHONEMIRROR_FAKE_BLUEZ="${CMAKE_CURRENT_SOURCE_DIR}/tests/fake_bluez.py"
+        IPHONEMIRROR_BRIDGE_DIR="${IPHONEMIRROR_BRIDGE_DIR}")
+    target_link_libraries(iPhoneMirror.LinuxApp.BluetoothTests PRIVATE
+        iPhoneMirror.CompileOptions Qt6::DBus Qt6::Gui Qt6::Test)
+    find_program(IPHONEMIRROR_DBUS_RUN_SESSION dbus-run-session)
+    if(IPHONEMIRROR_DBUS_RUN_SESSION)
+        add_test(NAME LinuxAppBluetoothTests COMMAND ${IPHONEMIRROR_DBUS_RUN_SESSION}
+            -- $<TARGET_FILE:iPhoneMirror.LinuxApp.BluetoothTests>)
+    else()
+        add_test(NAME LinuxAppBluetoothTests
+            COMMAND iPhoneMirror.LinuxApp.BluetoothTests)
+    endif()
+    set_tests_properties(LinuxAppBluetoothTests PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;IPHONEMIRROR_BLUETOOTH_BUS=session")
 endif()

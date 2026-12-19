@@ -10,6 +10,20 @@ All notable changes to iPhoneMirror are documented here. The project follows
 - Add a mirroring-settings shortcut window for configuring the reverse-control
   hotkey, with conflict detection and live updates to control guidance.
 
+### Linux port (this fork)
+
+- Build Core on Linux with FFmpeg, libplacebo, PipeWire, libusb and libudev
+  backends, sharing the capture session with Windows.
+- Add a Qt app (`iphonemirror`) that mirrors over USB or Wi-Fi and controls the
+  device through its developer services or as a Bluetooth keyboard and mouse,
+  with a settings gear and the device's buttons in a bar at the bottom.
+- Publish a portable Linux build from CI that bundles Qt, FFmpeg, libplacebo,
+  the Wi-Fi decoder and a usbmuxd that can coexist with screen capture.
+- Fix a green picture with VA-API decoding on FFmpeg 6.1.
+- Translate the Linux runtime messages and the port's documentation into
+  English. See [docs/LINUX_APP.md](docs/LINUX_APP.md) and
+  [docs/LINUX_PORT.md](docs/LINUX_PORT.md).
+
 ## [1.8.1] - 2026-08-30
 
 ### Fixed

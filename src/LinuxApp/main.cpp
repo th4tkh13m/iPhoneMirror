@@ -2,6 +2,7 @@
 //
 // iPhone Mirror for Linux: a window showing the screen of a USB-connected iPhone.
 
+#include "BluetoothControl.h"
 #include "CaptureController.h"
 #include "InputController.h"
 #include "MirrorItem.h"
@@ -74,11 +75,24 @@ signals:
     void notice(const QString& text);
 };
 
+// The per-user state folder, $XDG_STATE_HOME/iPhoneMirror. Qt names it from 6.7
+// on; older Qt follows the same XDG rule here.
+[[nodiscard]] QString state_folder() {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 7, 0)
+    const auto base = QStandardPaths::writableLocation(
+        QStandardPaths::GenericStateLocation);
+#else
+    auto base = qEnvironmentVariable("XDG_STATE_HOME");
+    if (base.isEmpty() || QDir::isRelativePath(base))
+        base = QDir::home().filePath(".local/state");
+#endif
+    return QDir(base).filePath("iPhoneMirror");
+}
+
 // Core logs next to other per-user state instead of in the shared /tmp.
 void keep_log_private() {
     if (qEnvironmentVariableIsSet("IPHONE_MIRROR_LOG_FILE")) return;
-    const auto folder = QDir(QStandardPaths::writableLocation(
-        QStandardPaths::GenericStateLocation)).filePath("iPhoneMirror");
+    const auto folder = state_folder();
     if (!QDir().mkpath(folder)) return;
     QFile::setPermissions(folder, QFileDevice::ReadOwner |
         QFileDevice::WriteOwner | QFileDevice::ExeOwner);
@@ -166,14 +180,20 @@ void exercise_window(QQuickWindow& window, MirrorItem& mirror,
 [[nodiscard]] QString wireless_decoder() {
     const auto chosen = qEnvironmentVariable("IPHONEMIRROR_DECODER");
     if (!chosen.isEmpty()) return chosen;
-    return QDir(QStandardPaths::writableLocation(
+    // One built by scripts/linux/setup-wireless.sh wins over the one a
+    // packaged build ships next to the app.
+    const auto built = QDir(QStandardPaths::writableLocation(
         QStandardPaths::GenericDataLocation))
         .filePath("iphonemirror/decoder/iphonemirror-wireless-decoder");
+    if (QFile::exists(built)) return built;
+    const auto bundled = QDir(QCoreApplication::applicationDirPath())
+        .filePath("../libexec/iphonemirror/iphonemirror-wireless-decoder");
+    if (QFile::exists(bundled)) return QDir::cleanPath(bundled);
+    return built;
 }
 
 [[nodiscard]] QString bridge_log() {
-    const auto folder = QDir(QStandardPaths::writableLocation(
-        QStandardPaths::GenericStateLocation)).filePath("iPhoneMirror");
+    const auto folder = state_folder();
     return QDir().mkpath(folder) ? QDir(folder).filePath("bridge.log")
                                  : QString();
 }
@@ -296,11 +316,13 @@ int main(int argc, char** argv) {
                 media.setOpen(false);
                 im_linux_external_close();
             });
+        BluetoothControl bluetooth;
         AppActions actions;
         QQmlApplicationEngine engine;
         engine.rootContext()->setContextProperty("controller", &controller);
         engine.rootContext()->setContextProperty("app", &actions);
         engine.rootContext()->setContextProperty("input", &input);
+        engine.rootContext()->setContextProperty("bluetooth", &bluetooth);
         engine.load(QUrl("qrc:/ui/Main.qml"));
         auto* window = engine.rootObjects().isEmpty() ? nullptr
             : qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
@@ -326,6 +348,12 @@ int main(int argc, char** argv) {
                 settings.value("control", false).toBool());
             window->setProperty("borderless",
                 settings.value("borderless", false).toBool());
+            bluetooth.setPointerSpeed(
+                settings.value("bluetoothPointerSpeed", 5.0).toDouble());
+            bluetooth.setLandscapeTurnedLeft(
+                settings.value("bluetoothLandscapeLeft", false).toBool());
+            // Advertising starts only once the window is up.
+            const bool bluetoothOn = settings.value("bluetooth", false).toBool();
             const int height = settings.value("height", 844).toInt();
             window->setHeight(qBound(320, height, 2160));
             window->setWidth(window->height() * 390 / 844);
@@ -343,6 +371,10 @@ int main(int argc, char** argv) {
                 std::fprintf(stderr, "Cannot read a test image.\n");
                 return 1;
             }
+            if (bluetoothOn)
+                QTimer::singleShot(0, &bluetooth, [&bluetooth] {
+                    bluetooth.setEnabled(true);
+                });
             if (parser.isSet(testWindow))
                 exercise_window(*window, *mirror, parser.value(testWindow));
 
@@ -351,6 +383,10 @@ int main(int argc, char** argv) {
                 &application, [&] {
                     settings.setValue("muted", controller.muted());
                     settings.setValue("control", input.enabled());
+                    settings.setValue("bluetooth", bluetooth.enabled());
+                    settings.setValue("bluetoothPointerSpeed", bluetooth.pointerSpeed());
+                    settings.setValue("bluetoothLandscapeLeft",
+                        bluetooth.landscapeTurnedLeft());
                     settings.setValue("wireless", controller.wireless());
                     settings.setValue("borderless",
                         window->property("borderless").toBool());
@@ -361,6 +397,7 @@ int main(int argc, char** argv) {
                     // No more frames are published while the rest winds down.
                     wirelessWatch.stop();
                     media.setOpen(false);
+                    bluetooth.shutdown();
                     input.shutdown();
                     controller.shutdown();
                     im_linux_external_close();

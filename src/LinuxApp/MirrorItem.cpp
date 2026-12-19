@@ -14,6 +14,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <vector>
 
 namespace {
 
@@ -180,6 +182,21 @@ void MirrorItem::closePreview() {
     filled_ = false;
 }
 
+#if QT_VERSION < QT_VERSION_CHECK(6, 6, 0)
+namespace {
+[[nodiscard]] std::optional<std::uint32_t> first_graphics_family(
+    VkPhysicalDevice physical) {
+    std::uint32_t count = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, nullptr);
+    std::vector<VkQueueFamilyProperties> families(count);
+    vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, families.data());
+    for (std::uint32_t index = 0; index < count; ++index)
+        if (families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) return index;
+    return std::nullopt;
+}
+} // namespace
+#endif
+
 bool MirrorItem::openPreview(const QSize& size) {
     auto* interface = window()->rendererInterface();
     if (interface->graphicsApi() != QSGRendererInterface::Vulkan) {
@@ -195,12 +212,28 @@ bool MirrorItem::openPreview(const QSize& size) {
         resource(QSGRendererInterface::DeviceResource));
     const auto* queue = static_cast<VkQueue*>(
         resource(QSGRendererInterface::CommandQueueResource));
-    const auto* family = static_cast<std::uint32_t*>(
-        resource(QSGRendererInterface::GraphicsQueueFamilyIndexResource));
-    if (!physical || !device || !queue || !family) {
+    if (!physical || !device || !queue) {
         report("Qt did not expose its Vulkan device.");
         return false;
     }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    const auto* family = static_cast<std::uint32_t*>(
+        resource(QSGRendererInterface::GraphicsQueueFamilyIndexResource));
+    if (!family) {
+        report("Qt did not expose its Vulkan queue family.");
+        return false;
+    }
+#else
+    // Qt before 6.6 does not name the family of its queue. Its Vulkan backend
+    // takes the first family that can draw and present, which on every driver
+    // seen is the first graphics family.
+    const auto graphics_family = first_graphics_family(*physical);
+    if (!graphics_family) {
+        report("The GPU has no graphics queue.");
+        return false;
+    }
+    const auto* family = &*graphics_family;
+#endif
 
     VkPhysicalDeviceIDProperties identity{};
     identity.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES;

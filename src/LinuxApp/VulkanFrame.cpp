@@ -178,8 +178,13 @@ bool VulkanFrame::import(const iPhoneMirror::LinuxPreviewSurface& surface,
         !check(vkBindImageMemory(device_, local_, local_memory_, 0),
             "vkBindImageMemory(local)", error)) return false;
 
-    if (!import_semaphore(surface.render_completed_fd, render_completed_, error) ||
-        !import_semaphore(surface.available_fd, available_, error)) return false;
+    // Without semaphores Core finishes each frame before handing it over, and
+    // copy() finishes before returning, so nothing is shared on the GPU.
+    host_synchronized_ = surface.render_completed_fd < 0 ||
+        surface.available_fd < 0;
+    if (!host_synchronized_ &&
+        (!import_semaphore(surface.render_completed_fd, render_completed_, error) ||
+         !import_semaphore(surface.available_fd, available_, error))) return false;
 
     VkCommandPoolCreateInfo pool{};
     pool.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -248,15 +253,20 @@ bool VulkanFrame::copy(std::string& error) {
     const VkPipelineStageFlags wait_stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSubmitInfo submit{};
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-    submit.waitSemaphoreCount = 1;
-    submit.pWaitSemaphores = &render_completed_;
-    submit.pWaitDstStageMask = &wait_stage;
+    if (!host_synchronized_) {
+        submit.waitSemaphoreCount = 1;
+        submit.pWaitSemaphores = &render_completed_;
+        submit.pWaitDstStageMask = &wait_stage;
+        submit.signalSemaphoreCount = 1;
+        submit.pSignalSemaphores = &available_;
+    }
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &commands_;
-    submit.signalSemaphoreCount = 1;
-    submit.pSignalSemaphores = &available_;
     if (!check(vkQueueSubmit(queue_, 1, &submit, fence_), "vkQueueSubmit", error))
         return false;
     copied_ = true;
-    return true;
+    // Core may draw into the shared image as soon as this returns.
+    return !host_synchronized_ ||
+        check(vkWaitForFences(device_, 1, &fence_, VK_TRUE, OneSecond),
+            "vkWaitForFences", error);
 }

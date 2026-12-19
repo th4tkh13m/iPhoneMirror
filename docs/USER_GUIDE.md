@@ -1,552 +1,760 @@
-# iPhoneMirror 完整使用教程
+# iPhoneMirror complete user guide
 
-本文按 iPhoneMirror v1.6.8 更新，覆盖驱动安装、USB 有线投屏、AirPlay 无线屏幕镜像、
-AirPlay 音乐投放、视频应用投屏、多设备、独立窗口、音频、截图、录制与推流、虚拟摄像头、
-实时日志和高级 USB 设置。
+**English** · [简体中文](USER_GUIDE.zh-CN.md)
 
-本文截图均使用无损 PNG 保存，保留捕获时的原始像素尺寸，并且不在 Markdown 中设置缩放尺寸。
-
-> [!IMPORTANT]
-> iPhoneMirror 使用 Apple 私有 Screen Capture 协议和兼容 AirPlay 接收实现。
-> iOS 更新后可能需要适配。程序当前未进行商业 Authenticode 签名，Windows 可能显示
-> SmartScreen 或“未知发布者”提示。
+This guide is current as of iPhoneMirror v1.6.8 and covers driver
+installation, USB wired mirroring, AirPlay wireless screen mirroring, AirPlay
+music, video app casting, multiple devices, detached windows, audio,
+screenshots, recording and streaming, the virtual camera, the live log and the
+advanced USB settings.
 
 > [!NOTE]
-> 官方版本仅支持 Windows 10/11 x64，不支持 Windows ARM64。完整 USB 链路依赖只有 x64
-> 二进制的 `libusb-win32` 内核驱动，无线接收运行库目前也只有 x64 版本；Windows 11 ARM64
-> 的 x64 应用仿真不能加载 x64 内核驱动，因此不把仿真运行视为受支持配置。
+> This guide describes the upstream **Windows** application. For the Linux app
+> in this fork, see [LINUX_APP.md](LINUX_APP.md).
 
-## 目录
+All screenshots in this guide are lossless PNGs kept at their captured pixel
+size, and the Markdown sets no scaled size for them.
 
-- [软件亮点](#软件亮点)
-- [与常见投屏方案的区别](#与常见投屏方案的区别)
-- [蓝牙反向控制](#蓝牙反向控制)
-- [安装、更新与卸载](#安装更新与卸载)
-- [主界面](#主界面)
-- [安装和管理有线驱动](#安装和管理有线驱动)
-- [USB 有线投屏](#usb-有线投屏)
-- [AirPlay 无线投屏](#airplay-无线投屏)
-- [AirPlay 音乐投放](#airplay-音乐投放)
-- [视频应用投屏](#视频应用投屏)
-- [多设备与设备排序](#多设备与设备排序)
-- [画面、声音和预览工具](#画面声音和预览工具)
-- [独立窗口与全屏](#独立窗口与全屏)
-- [输出、直播与录制](#输出直播与录制)
-- [截图与实时日志](#截图与实时日志)
-- [高级 USB 设置](#高级-usb-设置)
-- [语言与快捷键](#语言与快捷键)
-- [常见问题](#常见问题)
+> [!IMPORTANT]
+> iPhoneMirror uses Apple's private Screen Capture protocol and a compatible
+> AirPlay receiver implementation. iOS updates may require adaptation. The
+> program is not commercially Authenticode signed, so Windows may show
+> SmartScreen or "Unknown publisher" warnings.
 
-## 软件亮点
+> [!NOTE]
+> Official builds support only Windows 10/11 x64, not Windows ARM64. The full
+> USB path depends on the `libusb-win32` kernel driver, which exists only as
+> x64 binaries, and the wireless receiver runtime is currently x64 only too.
+> Windows 11 ARM64's x64 app emulation cannot load an x64 kernel driver, so
+> running under emulation is not a supported configuration.
 
-### 1. 按真实 iPhone/iPad 外形单独适配
+## Contents
 
-iPhoneMirror 不把所有设备都套进同一个通用圆角矩形。程序会读取设备的 Apple
-`ProductType`，识别具体机型族，并为独立窗口应用对应的屏幕曲线：
+- [Highlights](#highlights)
+- [How it differs from common mirroring tools](#how-it-differs-from-common-mirroring-tools)
+- [Bluetooth reverse control](#bluetooth-reverse-control)
+- [Install, update and uninstall](#install-update-and-uninstall)
+- [Main window](#main-window)
+- [Installing and managing the wired driver](#installing-and-managing-the-wired-driver)
+- [USB wired mirroring](#usb-wired-mirroring)
+- [AirPlay wireless mirroring](#airplay-wireless-mirroring)
+- [AirPlay music](#airplay-music)
+- [Video app casting](#video-app-casting)
+- [Multiple devices and device order](#multiple-devices-and-device-order)
+- [Picture, sound and preview tools](#picture-sound-and-preview-tools)
+- [Detached windows and full screen](#detached-windows-and-full-screen)
+- [Output, streaming and recording](#output-streaming-and-recording)
+- [Screenshots and the live log](#screenshots-and-the-live-log)
+- [Advanced USB settings](#advanced-usb-settings)
+- [Language and shortcuts](#language-and-shortcuts)
+- [Troubleshooting](#troubleshooting)
 
-- iPhone X；
-- 刘海屏 iPhone；
-- iPhone 12 mini、13 mini；
-- 标准尺寸和 Max 尺寸 iPhone；
-- Dynamic Island 机型；
-- iPad Pro、iPad Air、iPad mini 和全面屏基础款 iPad；
-- 带 Home 键或已知直角屏幕设备保持直角，不强行裁切。
+## Highlights
 
-圆角不仅是窗口装饰。核心渲染器会按设备配置裁切画面边缘，独立窗口的可视轮廓、
-拖动缩放和全屏切换也使用同一套形状数据。未知新机型会保守地根据画面比例回退，
-避免用手机曲线误裁 iPad。这是 iPhoneMirror 很容易被忽略、但长期使用时非常明显的细节。
+### 1. Shaped for each real iPhone/iPad
 
-圆角参数是根据公开设备外观和真实画面比例进行的视觉拟合；Apple 并未公开每款屏幕的
-数值圆角半径，因此这里描述的是机型级视觉适配，不是 Apple 官方工业尺寸数据。
+iPhoneMirror does not put every device inside the same generic rounded
+rectangle. It reads the device's Apple `ProductType`, identifies the model
+family and applies the matching screen curve to detached windows:
 
-### 2. USB 与 AirPlay 使用同一套工作流
+- iPhone X;
+- notched iPhones;
+- iPhone 12 mini and 13 mini;
+- standard and Max size iPhones;
+- Dynamic Island models;
+- iPad Pro, iPad Air, iPad mini and the all-screen base iPad;
+- devices with a Home button or known square screens keep square corners and
+  are never cropped.
 
-USB 适合低延迟、高稳定性和高画质；AirPlay 适合免插线和临时连接。两种来源进入同一套
-设备列表、预览、声音、截图、独立窗口和 OBS 流程，不需要在两个软件之间切换。
+The corners are more than window decoration. The core renderer clips the
+picture edges by device profile, and the visible outline of detached windows,
+drag-resizing and full-screen switching all use the same shape data. Unknown
+new models fall back conservatively by aspect ratio, so an iPad is never
+clipped with a phone curve. It is an easily overlooked detail of iPhoneMirror
+that becomes very noticeable with long use.
 
-### 3. 真正面向多设备
+The corner parameters are a visual fit to public device appearance and real
+picture proportions; Apple does not publish a numeric corner radius for each
+screen, so this is model-level visual adaptation, not official Apple industrial
+design data.
 
-每台设备拥有独立会话和独立预览窗口。用户可以保持一台设备运行，再从设备列表为另一台
-设备打开同时投屏；设备卡片支持长按拖动排序。多个无线发送端也可以同时连接，程序没有设置
-固定的 UI 数量上限，实际数量由电脑的 CPU/GPU、内存和局域网带宽决定。
+### 2. One workflow for USB and AirPlay
 
-### 4. 本地原生低延迟渲染
+USB suits low latency, high stability and high picture quality; AirPlay suits
+cable-free and ad-hoc connections. Both sources feed the same device list,
+preview, sound, screenshots, detached windows and OBS workflow, with no need to
+switch between two programs.
 
-USB H.264/CoreMedia 和无线媒体帧在本地解码，通过 D3D11/DirectComposition 原生显示，
-不经过云端中转。主预览、独立窗口和全屏使用原生渲染目标，减少 WPF 位图复制、缩放损失和撕裂。
+### 3. Built for multiple devices
 
-### 5. 驱动操作与投屏进程隔离
+Each device has its own session and its own preview window. You can keep one
+device running and start mirroring another from the device list at the same
+time; device cards can be reordered with a long press and drag. Several
+wireless senders can connect at once too; the program sets no fixed UI limit,
+and the real number depends on the computer's CPU/GPU, memory and LAN
+bandwidth.
 
-主程序只检查驱动状态，不在投屏进程内修改系统驱动。安装、修复和卸载由独立的
-`iPhoneMirror.Driver.exe` 完成；默认界面只保留“一键安装全部驱动”，高级页面再提供诊断、
-修复、卸载和日志，降低普通用户误操作 Apple 父驱动的风险。
+### 4. Local, native, low-latency rendering
 
-### 6. 为 OBS 准备的干净窗口
+USB H.264/CoreMedia and wireless media frames are decoded locally and shown
+natively through D3D11/DirectComposition, with no cloud relay. The main
+preview, detached windows and full screen use native render targets, reducing
+WPF bitmap copies, scaling losses and tearing.
 
-独立预览窗口只显示手机画面，没有按钮、设备列表和状态面板，可以直接用于 OBS
-“窗口采集”。应用截图直接读取最新解码帧写入 PNG，不会把主界面、鼠标或窗口边框截进去。
+### 5. Driver changes kept apart from mirroring
 
-## 与常见投屏方案的区别
+The main program only checks driver state and never changes system drivers in
+the mirroring process. Installation, repair and removal are done by the
+separate `iPhoneMirror.Driver.exe`; the default view offers only "Install all
+drivers", and an advanced page provides diagnostics, repair, removal and logs,
+lowering the risk that ordinary users misconfigure Apple's parent driver.
 
-| 对比维度 | iPhoneMirror | 常见通用方案 |
+### 6. A clean window for OBS
+
+The detached preview window shows only the phone's picture, with no buttons,
+device list or status panel, so it can be used directly as an OBS "Window
+Capture" source. App screenshots read the latest decoded frame and write a PNG,
+so the main window, mouse pointer and window borders are never captured.
+
+## How it differs from common mirroring tools
+
+| Aspect | iPhoneMirror | Common general-purpose tools |
 |---|---|---|
-| 连接方式 | USB 私有采集与局域网 AirPlay 同时提供 | 只支持 AirPlay，或 USB 与无线分成不同程序 |
-| 数据路径 | 本机解码与渲染，无云端中转 | 部分方案依赖账号、云服务或远端中继 |
-| 设备外形 | 按具体 iPhone/iPad 机型族匹配圆角和曲线 | 所有设备使用统一圆角、黑边或矩形窗口 |
-| 多设备 | 每台设备独立会话、独立窗口、可排序 | 常见产品围绕单设备设计，切换时停止上一台 |
-| 有线协议选择 | A 演示、B AirPlay 实验、C 爱思兼容按设备保存 | 通常只有固定模式，无法明确选择兼容策略 |
-| OBS | 干净的原生独立窗口，可窗口采集 | 常见做法需要裁掉软件 UI 或捕获整个桌面 |
-| 驱动 | 独立管理器，一键判断缺失项并支持修复/卸载 | 驱动逻辑隐藏在主程序内，失败时信息较少 |
-| 诊断 | 主程序实时日志、驱动独立日志和明确错误路径 | 常见产品只显示“连接失败”或通用错误码 |
-| 隐私 | USB 与 AirPlay 媒体都留在本机/局域网 | 取决于具体产品，可能要求登录或联网服务 |
+| Connection | Private USB capture and LAN AirPlay in one app | AirPlay only, or USB and wireless in separate programs |
+| Data path | Decoded and rendered locally, no cloud relay | Some depend on accounts, cloud services or remote relays |
+| Device shape | Corners and curves matched to the specific iPhone/iPad model family | The same rounded corners, black bars or rectangle for every device |
+| Multiple devices | Independent session and window per device, reorderable | Usually designed around one device; switching stops the previous one |
+| Wired protocol | A demo, B AirPlay experimental and C i4-compatible, saved per device | Usually one fixed mode with no explicit compatibility choice |
+| OBS | Clean native detached window for window capture | Usually requires cropping out app UI or capturing the whole desktop |
+| Driver | Separate manager that finds what is missing in one click and can repair or remove | Driver logic hidden inside the main app, with little information on failure |
+| Diagnostics | Live log in the main app, separate driver log and explicit error paths | Often just "connection failed" or a generic error code |
+| Privacy | USB and AirPlay media stay on this computer and the LAN | Depends on the product; may require sign-in or online services |
 
-这些差异不代表 iPhoneMirror 在所有场景都更合适。它没有内建录屏编辑器，也不能保证
-Apple 私有协议在所有未来 iOS 版本上永久兼容。
+These differences do not make iPhoneMirror the better choice in every
+situation. It has no built-in recording editor, and it cannot guarantee that
+Apple's private protocol stays compatible with every future iOS version.
 
-## 蓝牙反向控制
+## Bluetooth reverse control
 
-iPhoneMirror 的控制链路与投屏链路分开：电脑蓝牙会以标准 BLE HID 鼠标/键盘外设身份
-广播，iPhone/iPad 通过系统“辅助触控”接收鼠标指针和键盘报告。手机端不需要安装 App，
-也不需要越狱。该方案与 Wormhole（虫洞）的非越狱控制方式相同。
+iPhoneMirror's control path is separate from its mirroring path: the
+computer's Bluetooth advertises itself as a standard BLE HID mouse/keyboard
+peripheral, and the iPhone/iPad receives mouse pointer and keyboard reports
+through the system's AssistiveTouch. No app is needed on the phone and no
+jailbreak. This is the same non-jailbreak control approach Wormhole uses.
 
-使用前请确认：
+Before you start, check that:
 
-1. Windows 10 1809 或更高版本，并且蓝牙适配器支持 **Peripheral role（外设模式）**。
-   很多台式机蓝牙适配器只支持中心模式，软件会显示明确的能力错误，此时只能投屏。
-2. 在 iPhone/iPad 打开“设置 → 辅助功能 → 触控 → 辅助触控”，开启辅助触控，并在
-   “设备”中配对电脑显示的 HID 设备。
-3. 选择设备后打开左侧“投屏”面板，点击“启用蓝牙反向控制”。可以在开始投屏前完成蓝牙
-   广播和配对；投屏开始后，主预览中的鼠标移动、单击、拖拽、滚轮和常用键盘按键会发送到设备。
-   反向控制开启后会隐藏 Windows 本机光标，按 `F9` 可随时开启或关闭；滚轮方向按手机
-   触控习惯反转。iPhone 控制位移会按屏幕像素密度自动降低灵敏度；打开独立预览窗口时，
-   主窗口反向控制会自动关闭。
+1. You have Windows 10 1809 or later and a Bluetooth adapter that supports the
+   **Peripheral role**. Many desktop Bluetooth adapters only support the
+   central role; the app then shows a clear capability error and you can only
+   mirror.
+2. On the iPhone/iPad, open Settings → Accessibility → Touch → AssistiveTouch,
+   turn AssistiveTouch on, and pair the HID device the computer shows under
+   "Devices".
+3. Select the device, open the "Mirror" panel on the left and click "Enable
+   Bluetooth reverse control". Bluetooth advertising and pairing can be done
+   before mirroring starts; once mirroring starts, mouse movement, clicks,
+   drags, the wheel and common keyboard keys over the main preview are sent to
+   the device. While reverse control is on, the Windows cursor is hidden; press
+   `F9` to turn it on or off at any time. The wheel direction is reversed to
+   match touch habits on the phone. iPhone pointer movement is automatically
+   made less sensitive according to screen pixel density; opening a detached
+   preview window turns off reverse control in the main window.
 
-控制能力受 iOS 系统鼠标模型限制：主要是单指指针操作，不能注入真正的多指触控或游戏
-触摸事件。停止投屏时控制广播会自动关闭；也可以在同一面板手动关闭。
+Control is limited by the iOS system mouse model: it is mainly single-finger
+pointer operation and cannot inject true multi-finger touches or game touch
+events. Control advertising stops automatically when mirroring stops; you can
+also turn it off by hand in the same panel.
 
-## 安装、更新与卸载
+## Install, update and uninstall
 
-### 标准安装
+### Standard installation
 
-1. 从 [GitHub Releases](https://github.com/RayrenSX/iPhoneMirror/releases) 下载最新的
-   `iPhoneMirror-Setup-v*-x64.exe`。
-2. 可使用同一 Release 的 `SHA256SUMS.txt` 校验文件完整性。
-3. 双击运行安装向导。默认目录为 `C:\Program Files\iPhoneMirror`，也可自定义；
-   开始菜单快捷方式会自动创建，桌面快捷方式可以选择是否创建。
-4. Windows 显示 SmartScreen 时，确认文件来自项目官方 Release，再选择“更多信息”并继续。
-5. 安装完成后从开始菜单启动。界面语言默认“跟随系统”，可在左侧“设置”中的“应用设置”切换为
-   简体中文、繁体中文（香港）或 English。
+1. Download the latest `iPhoneMirror-Setup-v*-x64.exe` from
+   [GitHub Releases](https://github.com/RayrenSX/iPhoneMirror/releases).
+2. You can verify the file with `SHA256SUMS.txt` from the same Release.
+3. Run the setup wizard. The default folder is `C:\Program Files\iPhoneMirror`,
+   which you can change; Start menu shortcuts are always created, and a desktop
+   shortcut is optional.
+4. If Windows shows SmartScreen, confirm that the file came from the project's
+   official Release, then choose "More info" and continue.
+5. When setup finishes, start the app from the Start menu. The interface
+   language defaults to "Follow system"; you can switch to Simplified Chinese,
+   Traditional Chinese (Hong Kong) or English under "Settings → App settings"
+   on the left.
 
-需要免安装时可以下载 `iPhoneMirror-v*-win-x64.zip`，完整解压到普通文件夹后运行
-`iPhoneMirror.exe`，不要直接在压缩包内运行。两种包都自带 .NET 运行时；不要单独移动
-主程序、核心 DLL、`Wireless` 文件夹或驱动管理器。
+For a portable install, download `iPhoneMirror-v*-win-x64.zip`, extract it
+completely into an ordinary folder and run `iPhoneMirror.exe`; do not run it
+from inside the archive. Both packages include the .NET runtime; do not move
+the main program, the core DLL, the `Wireless` folder or the driver manager
+separately.
 
-若 ZIP 版在其他电脑上启动无线组件时显示 `avutil-56.dll`“损坏的映像”，错误状态
-`0xc0e90002`，这表示 Windows 代码完整性策略阻止了从 Internet 下载的未签名 DLL，
-并不表示发布文件的 SHA256 已损坏。优先改用 Setup 安装版；必须使用 ZIP 时，请删除
-已解压目录，在下载的 ZIP 文件“属性”中勾选“解除锁定”，然后重新完整解压。新版会在
-启动无线接收器前执行无弹窗预检，并在应用内显示这条处理建议。
+If on another computer the ZIP version's wireless component reports
+`avutil-56.dll` as a "Bad Image" with status `0xc0e90002`, Windows code
+integrity policy blocked an unsigned DLL downloaded from the Internet; it does
+not mean the release file's SHA256 is damaged. Prefer the Setup version. If you
+must use the ZIP, delete the extracted folder, tick "Unblock" in the downloaded
+ZIP file's Properties, and extract it again completely. Newer versions run a
+silent pre-check before starting the wireless receiver and show this advice in
+the app.
 
-### 自动更新
+### Automatic updates
 
-程序默认在每次启动后检查 GitHub Release，检查失败不会阻止投屏。发现新版本后，更新窗口会
-显示当前/最新版本、发布日期和 Markdown 更新说明。点击“立即更新”会下载 Setup（没有 Setup
-时回退到 ZIP），并显示百分比、速度和分段连接数。服务器支持 Range 时最多并行使用 8 个分段；
-不支持时自动回退为单连接。
+By default the program checks GitHub Releases after every start; a failed check
+never blocks mirroring. When a new version is found, the update window shows
+the current and latest versions, the publication date and the Markdown release
+notes. "Update now" downloads Setup (falling back to the ZIP when there is no
+Setup) and shows the percentage, speed and number of segment connections. When
+the server supports Range requests up to 8 segments are used in parallel;
+otherwise it falls back to a single connection.
 
-下载内容必须先从官方 GitHub API 或 `raw.githubusercontent.com` 获得发布元数据与 SHA-256，
-校验通过后才会启动安装。可在“关于 → 更新设置”启用最快线路自动选择：程序先对 GitHub 和
-本版本从 MoreTools 同步的全部 115 个镜像执行 HEAD 可达性测试，再从每条可达线路下载 256 KB 样本，
-按实测吞吐量从快到慢尝试。正式下载连续 30 秒没有进度，或发生网络、大小、重定向和摘要校验
-错误时，会自动切换到下一条已测速线路。镜像只传输文件字节，不能替代官方摘要或放宽校验。
-随后程序关闭旧版本、覆盖升级并自动重新启动。下载失败或中断后可以直接重试，残留临时文件会在
-下次启动时清理。应用更新时仍会显示必要的 UAC 管理员确认，但不会显示 PowerShell 控制台窗口。
+Release metadata and the SHA-256 must first come from the official GitHub API
+or `raw.githubusercontent.com`, and installation only starts after the download
+verifies. Under "About → Update settings" you can turn on automatic selection
+of the fastest route: the program first sends a HEAD request to GitHub and all
+115 mirrors synced from MoreTools for this version, then downloads a 256 KB
+sample from each reachable route and tries them from fastest to slowest by
+measured throughput. If the real download makes no progress for 30 seconds in
+a row, or hits a network, size, redirect or digest error, it switches to the
+next measured route automatically. Mirrors only carry file bytes; they cannot
+replace the official digest or loosen verification. The program then closes
+the old version, upgrades in place and restarts automatically. After a failed
+or interrupted download you can simply retry; leftover temporary files are
+cleaned up at the next start. Updating still shows the necessary UAC
+administrator prompt, but no PowerShell console window.
 
-左侧“关于”可手动检查更新，并包含“更新设置”和“诊断”选项卡。启动检查、自动下载、资源镜像、
-正式版提醒和 Beta 版提醒都在“更新设置”中；跟随系统、深色和浅色主题只在主界面的
-“设置 → 应用设置”中提供，关于窗口不再重复显示主题选项。
+"About" on the left lets you check for updates by hand and has "Update
+settings" and "Diagnostics" tabs. The startup check, automatic downloads,
+resource mirrors, stable release reminders and Beta reminders are all under
+"Update settings". The follow-system, dark and light themes are offered only in
+the main window under "Settings → App settings"; the About window no longer
+repeats the theme options.
 
-![关于与更新](images/user-guide/about-update1.png)
+![About and updates](images/user-guide/about-update1.png)
 
-![更新设置](images/user-guide/update-settings1.png)
+![Update settings](images/user-guide/update-settings1.png)
 
-### 卸载
+### Uninstall
 
-可从 Windows“设置 → 应用 → 已安装的应用”，或开始菜单的“卸载”入口移除程序。卸载器会
-删除程序文件、快捷方式和注册信息，并询问是否同时删除 `%LOCALAPPDATA%\iPhoneMirror` 中的
-设置和已下载更新；选择“否”会保留这些用户数据，供以后重新安装继续使用。
+Remove the program from Windows "Settings → Apps → Installed apps" or the
+"Uninstall" entry in the Start menu. The uninstaller removes the program files,
+shortcuts and registration, and asks whether to also delete the settings and
+downloaded updates in `%LOCALAPPDATA%\iPhoneMirror`; choosing "No" keeps that
+user data for a later reinstall.
 
-## 主界面
+## Main window
 
-主界面使用左侧导航栏组织工作区：
+The main window organises its workspace with a navigation bar on the left:
 
-1. **投屏**：回到主预览和当前来源的操作区。
-2. **投屏来源**：打开来源侧栏，查看设备名称、型号、iOS 版本、连接类型和状态，并刷新、选择或排序来源。
-3. **设置**：打开投屏设置侧栏，管理无线接收端、有线协议、画面、声音、预览工具和应用偏好。
-4. **输出**：打开录制、直播推流和虚拟摄像头设置窗口。
-5. **驱动**：打开独立的有线驱动管理器。
-6. **关于**：查看版本、检查更新、设置更新通道并打开诊断工具。
+1. **Mirror**: back to the main preview and the current source's actions.
+2. **Sources**: opens the sources sidebar, showing device name, model, iOS
+   version, connection type and state, where you can refresh, select or reorder
+   sources.
+3. **Settings**: opens the mirroring settings sidebar for the wireless
+   receiver, wired protocol, picture, sound, preview tools and app preferences.
+4. **Output**: opens the recording, live streaming and virtual camera settings
+   window.
+5. **Driver**: opens the separate wired driver manager.
+6. **About**: shows the version, checks for updates, sets the update channel and
+   opens the diagnostic tools.
 
-顶部显示驱动/采集状态和一个随状态变化的“开始投屏”或“停止投屏”按钮，没有单独的暂停按钮。
-中央区域显示当前来源画面；底部状态栏显示分辨率、帧率、延迟和音频状态。来源侧栏与设置侧栏
-可以同时保持打开；设备专属设置只作用于当前选中的来源，不会覆盖其他设备的协议、画质或音频偏好。
+The top shows the driver/capture state and one "Start mirroring" or "Stop
+mirroring" button that changes with the state; there is no separate pause
+button. The centre shows the current source's picture; the status bar at the
+bottom shows resolution, frame rate, latency and audio state. The sources
+sidebar and the settings sidebar can stay open together; device-specific
+settings apply only to the selected source and never overwrite another
+device's protocol, quality or audio preferences.
 
-![主界面与投屏设置](images/user-guide/settings-workspace1.png)
+![Main window and mirroring settings](images/user-guide/settings-workspace1.png)
 
-当 Windows 显示缩放高于 100% 或窗口跨越不同 DPI 的显示器时，主程序和驱动管理器会自动限制在
-当前显示器工作区内；过大的窗口最多占可用区域的 80%，避免边框和桌面控件落到屏幕外。
+When Windows display scaling is above 100% or a window spans monitors with
+different DPI, the main program and the driver manager keep themselves within
+the current monitor's work area; an oversized window takes at most 80% of the
+available area, so borders and controls never end up off screen.
 
-## 安装和管理有线驱动
+## Installing and managing the wired driver
 
-无线 AirPlay 不需要 USB 驱动。本节只针对数据线连接。
+Wireless AirPlay needs no USB driver. This section is only about cable
+connections.
 
-### 一键安装
+### One-click installation
 
-1. 用数据线连接 iPhone/iPad，解锁设备并选择“信任此电脑”。
-2. 点击左侧“驱动”，或直接运行同目录的 `iPhoneMirror.Driver.exe`。
-3. 在设备选择框中确认型号、设备名称和 iOS 版本。
-4. 点击“一键安装全部驱动”。
-5. 工具自动检查 Apple USB 支持和当前设备的 `libusb0` 采集过滤驱动：少哪个装哪个；
-   Apple 父驱动不正确时，先清理错误配置，再恢复正确父驱动并安装过滤驱动。
-6. 只有在真正需要拔线、重新插线、解锁或确认“信任”时，工具才会弹出操作提示。
+1. Connect the iPhone/iPad with a cable, unlock it and choose "Trust This
+   Computer".
+2. Click "Driver" on the left, or run `iPhoneMirror.Driver.exe` from the same
+   folder.
+3. Confirm the model, device name and iOS version in the device picker.
+4. Click "Install all drivers".
+5. The tool checks Apple USB support and the `libusb0` capture filter driver
+   for the current device and installs whichever is missing; when Apple's
+   parent driver is wrong, it first cleans up the bad configuration, then
+   restores the correct parent driver and installs the filter driver.
+6. The tool shows a prompt only when you really need to unplug, reconnect,
+   unlock or confirm "Trust".
 
-Apple USB 支持缺失且本地没有可用安装包时，驱动管理器优先从 Apple Software Update Catalog
-获取官方独立 Apple Mobile Device Support x64 MSI，并验证来源、大小和 Apple Authenticode
-签名；只有独立包不可用或验证失败时才回退到完整的官方 iTunes 安装包。支持 Range 的下载会
-自动使用并行分段。
+When Apple USB support is missing and no local installer is available, the
+driver manager first fetches the official standalone Apple Mobile Device
+Support x64 MSI from the Apple Software Update Catalog, verifying its origin,
+size and Apple Authenticode signature; only when the standalone package is
+unavailable or fails verification does it fall back to the full official
+iTunes installer. Downloads that support Range use parallel segments
+automatically.
 
-![驱动管理器](images/user-guide/driver-manager1.png)
+![Driver manager](images/user-guide/driver-manager1.png)
 
-不要使用 Zadig 将 Apple 父设备替换为 WinUSB/libusb。iPhoneMirror 需要 Apple
-`usbccgp` 父驱动保持正常，只在目标设备实例上添加 `libusb0` UpperFilter。
+Do not use Zadig to replace the Apple parent device's driver with
+WinUSB/libusb. iPhoneMirror needs Apple's `usbccgp` parent driver working
+normally and only adds a `libusb0` UpperFilter on the target device instance.
 
-### 高级驱动页面
+### Advanced driver page
 
-高级页面用于定位问题，不建议在正常投屏时反复操作：
+The advanced page is for finding problems; avoid using it repeatedly during
+normal mirroring:
 
-- **刷新**：重新枚举 Apple 设备和驱动状态；
-- **安装 Apple Devices**：补齐缺失的 Apple 官方 USB 支持；
-- **安装/已安装**：为当前设备添加采集过滤驱动；
-- **修复**：清理损坏或不完整的过滤配置后重新安装；
-- **卸载**：移除 iPhoneMirror 使用的采集过滤驱动；
-- **打开日志**：查看驱动管理器 UI 日志和管理员操作记录。
+- **Refresh**: re-enumerate Apple devices and driver state;
+- **Install Apple Devices**: add missing official Apple USB support;
+- **Install/Installed**: add the capture filter driver for the current device;
+- **Repair**: clean up a damaged or incomplete filter configuration and
+  reinstall;
+- **Uninstall**: remove the capture filter driver iPhoneMirror uses;
+- **Open log**: view the driver manager's UI log and administrator operation
+  records.
 
-主程序在点击有线“开始投屏”时会检查父驱动、UpperFilter、服务文件和当前设备精确枚举。
-任何一项异常都会取消本次启动并打开驱动管理器；无线连接不会触发这套检查。
+When you click wired "Start mirroring", the main program checks the parent
+driver, UpperFilter, service files and the exact enumeration of the current
+device. Any problem cancels this start and opens the driver manager; wireless
+connections never trigger these checks.
 
-## USB 有线投屏
+## USB wired mirroring
 
-### 连接步骤
+### Connecting
 
-1. 使用支持数据传输的线缆连接 iPhone/iPad。
-2. 保持设备解锁，首次连接时在手机上选择“信任此电脑”并输入锁屏密码。
-3. 点击左侧“投屏来源”，再点击侧栏底部“刷新设备”，确认设备卡片显示正确名称、型号和 iOS 版本。
-4. 点击左侧“设置”，在开始投屏前选择有线协议模式。
-5. 在同一设置侧栏按需要调整本地渲染上限、本地渲染帧率上限和声音。
-6. 点击窗口顶部“开始投屏”。
-7. 投屏开始后，A/B/C 模式选择会隐藏，防止运行中改变 USB 协议状态。
+1. Connect the iPhone/iPad with a cable that supports data transfer.
+2. Keep the device unlocked; on first connection choose "Trust This Computer"
+   on the phone and enter the passcode.
+3. Click "Sources" on the left, then "Refresh devices" at the bottom of the
+   sidebar, and check that the device card shows the right name, model and iOS
+   version.
+4. Click "Settings" on the left and choose the wired protocol mode before
+   starting.
+5. In the same sidebar, adjust the local render cap, the local render frame
+   rate cap and sound as needed.
+6. Click "Start mirroring" at the top of the window.
+7. Once mirroring starts, the A/B/C mode choice is hidden so the USB protocol
+   state cannot change mid-session.
 
-### A/B/C 有线模式
+### A/B/C wired modes
 
-**A 演示模式（推荐）**
+**A, demo mode (recommended)**
 
-- 发送 `Valeria=true` 和设备原生 `DisplaySize`；
-- 通常能得到最完整、最清晰的手机镜像；
-- 不允许视频 App 切换到 AirPlay 外接播放；
-- iOS 会进入 Apple 演示状态，状态栏日期、时间和电量显示演示值。
+- Sends `Valeria=true` and the device's native `DisplaySize`;
+- Usually gives the most complete, sharpest phone mirror;
+- Video apps cannot switch to AirPlay external playback;
+- iOS enters Apple's demo state: the status bar shows demo values for date,
+  time and battery.
 
-**B AirPlay（实验）**
+**B, AirPlay (experimental)**
 
-- 发送 `Valeria=false`，使用原生尺寸和横竖屏自适应；
-- 视频 App 可以尝试切换到外接播放；
-- AirPlay 内容的画面比例可能无法完美适配，存在裁切、黑边或显示不全；
-- 需要特殊尺寸时可以启用高级 USB 设置，但错误参数可能导致黑屏或重连失败。
+- Sends `Valeria=false`, with the native size and portrait/landscape
+  adaptation;
+- Video apps can try switching to external playback;
+- The aspect ratio of AirPlay content may not fit perfectly, with cropping,
+  black bars or parts missing;
+- Special sizes can be set with the advanced USB settings, but wrong values may
+  cause a black screen or failed reconnects.
 
-**C 爱思模式**
+**C, i4 mode**
 
-- 使用固定 1565×1565 请求，兼容行为更容易预测；
-- 对部分设备或系统版本可能更容易出画面；
-- 固定尺寸会限制源画面清晰度，因此不作为默认推荐。
+- Uses a fixed 1565×1565 request, so compatibility is more predictable;
+- May produce a picture more easily on some devices or system versions;
+- The fixed size limits the sharpness of the source picture, so it is not the
+  default recommendation.
 
-每个选项右侧的感叹号都会打开完整说明。模式按设备保存，只影响当前有线设备。
+The exclamation mark to the right of each option opens its full description.
+The mode is saved per device and only affects the current wired device.
 
-### 本地画面设置
+### Local picture settings
 
-- **原生**：不限制本地渲染尺寸，优先保留细节；
-- **1080p / 720p / 540p**：限制本地呈现尺寸，降低 GPU 压力；
-- **本地渲染帧率上限**：只限制 Windows 本地呈现节奏，不会强制 iPhone/iPad 以固定帧率输出；iOS 可能根据画面活动度自动降低来源帧率；
-- **应用画面设置**：立即更新当前设备的渲染限制，不重新协商 USB 源画质。
+- **Native**: no cap on the local render size; keeps the most detail;
+- **1080p / 720p / 540p**: caps the local presentation size to reduce GPU load;
+- **Local render frame rate cap**: only limits the pace of local presentation
+  on Windows and never forces the iPhone/iPad to output a fixed frame rate; iOS
+  may lower the source frame rate on its own depending on screen activity;
+- **Apply picture settings**: updates the current device's render limits
+  immediately without renegotiating USB source quality.
 
-这些选项只影响本地呈现，不会让 iPhone 重新上传一条低清 USB 视频流。
+These options only affect local presentation; they never make the iPhone
+upload a lower-quality USB video stream.
 
-## AirPlay 无线投屏
+## AirPlay wireless mirroring
 
-AirPlay 接收服务随主程序自动启动，不需要先点击“开始投屏”。未连接时，“投屏来源”侧栏不会
-显示一个空的 AirPlay 设备；手机连接成功后才创建无线设备卡片，并只在刚连接时自动切换一次。
+The AirPlay receiver starts automatically with the main program; you do not
+need to click "Start mirroring" first. While nothing is connected the
+"Sources" sidebar does not show an empty AirPlay device; a wireless device
+card appears only once a phone connects, and the app switches to it
+automatically just once, at connection.
 
-### 连接前设置接收端
+### Setting up the receiver before connecting
 
-1. 将电脑和 iPhone/iPad 连接到同一个可信局域网。
-2. 点击左侧“设置”，在“无线 AirPlay”区域设置接收端名称和连接分辨率。
-3. 根据网络质量选择：
-   - **最高画质**：最高声明 5120×2880、60 fps，适合高性能电脑和稳定高速网络；
-   - **1080p（推荐）**：1920×1080、60 fps，默认平衡方案；
-   - **720p（流畅）**：1280×720、30 fps；
-   - **540p（弱网）**：960×540、30 fps。
-4. 点击“应用”。名称和分辨率会在同一个确认窗口中汇总。
+1. Connect the computer and the iPhone/iPad to the same trusted LAN.
+2. Click "Settings" on the left and set the receiver name and connection
+   resolution in the "Wireless AirPlay" area.
+3. Choose according to network quality:
+   - **Highest quality**: advertises up to 5120×2880 at 60 fps, for
+     high-performance computers on stable fast networks;
+   - **1080p (recommended)**: 1920×1080 at 60 fps, the balanced default;
+   - **720p (smooth)**: 1280×720 at 30 fps;
+   - **540p (weak network)**: 960×540 at 30 fps.
+4. Click "Apply". The name and resolution are summarised in one confirmation
+   window.
 
-应用设置会重启 AirPlay 广播。若已经有无线设备连接，所有无线会话会断开；按弹窗提示在
-iPhone 控制中心重新选择新的接收端名称。修改名称后，手机端需要等待旧的 DNS-SD 缓存消失，
-必要时先点“停止镜像”，再重新打开屏幕镜像列表。
+Applying the settings restarts AirPlay advertising. If wireless devices are
+already connected, all wireless sessions disconnect; as the prompt says,
+choose the new receiver name again in the iPhone's Control Center. After a
+rename, the phone needs the old DNS-SD cache to expire; if necessary tap "Stop
+Mirroring" first and then reopen the screen mirroring list.
 
-### 在 iPhone/iPad 上连接
+### Connecting from the iPhone/iPad
 
-1. 打开“控制中心”。
-2. 点击“屏幕镜像”。
-3. 选择设置好的接收端名称，默认是 `iPhoneMirror AirPlay`。
-4. 首次连接时，如 Windows 防火墙询问网络访问，只允许可信的专用网络。
-5. 连接成功后，无线设备出现在“投屏来源”侧栏并自动选中一次。
+1. Open Control Center.
+2. Tap "Screen Mirroring".
+3. Choose the receiver name you set; the default is `iPhoneMirror AirPlay`.
+4. On first connection, if Windows Firewall asks for network access, allow
+   only trusted private networks.
+5. Once connected, the wireless device appears in the "Sources" sidebar and is
+   selected automatically once.
 
-无线设备选中时，设置侧栏会把无线选项移到最上方；有线专用的本地分辨率/FPS 上限和 A/B/C
-模式不会显示。无线连接的清晰度必须在连接前通过 AirPlay 广播规格声明，修改后需要重新连接。
+While a wireless device is selected, the settings sidebar moves the wireless
+options to the top; the wired-only local resolution/FPS caps and A/B/C modes
+are hidden. Wireless quality must be declared in the AirPlay advertisement
+before connecting; after a change, reconnect.
 
-如果 iPhone/iPad 能看见接收端名称、但点选后立即显示“无法连接”，请先确认两台设备位于同一个
-非访客 Wi-Fi，关闭 VPN/代理，并在路由器设置中关闭“AP/客户端隔离”。安装版会自动放行
-`iPhoneMirror.WirelessHost.exe` 的本地子网入站连接，包括 TCP `5001`、`7001`、`7100`、`8090`
-和 UDP `1900`；请升级或重新运行安装包以
-修复旧版本。ZIP 便携版请以管理员身份打开终端并执行：
+If the iPhone/iPad can see the receiver name but shows "Unable to connect"
+right after you choose it, first check that both devices are on the same
+non-guest Wi-Fi, turn off VPNs and proxies, and turn off "AP/client isolation"
+in the router settings. The installed version automatically allows local-subnet
+inbound connections to `iPhoneMirror.WirelessHost.exe`, including TCP `5001`,
+`7001`, `7100`, `8090` and UDP `1900`; upgrade or rerun the installer to fix an
+older version. For the portable ZIP version, open a terminal as administrator
+and run:
 
 ```powershell
 netsh advfirewall firewall add rule name="iPhoneMirror Wireless AirPlay" dir=in action=allow program="C:\path\to\iPhoneMirror\Wireless\iPhoneMirror.WirelessHost.exe" enable=yes profile=private,public remoteip=localsubnet protocol=TCP localport=5001,7001,7100,8090
 netsh advfirewall firewall add rule name="iPhoneMirror Wireless AirPlay" dir=in action=allow program="C:\path\to\iPhoneMirror\Wireless\iPhoneMirror.WirelessHost.exe" enable=yes profile=private,public remoteip=localsubnet protocol=UDP localport=1900
 ```
 
-连接后仍可使用窗口顶部“停止投屏”结束当前无线会话。接收服务本身保持运行，等待下一次连接。
+Once connected, "Stop mirroring" at the top of the window still ends the
+current wireless session. The receiver itself keeps running, waiting for the
+next connection.
 
-## AirPlay 音乐投放
+## AirPlay music
 
-音乐投放使用同一个 AirPlay 接收端，但只传输音频，不会把 iPhone 屏幕或视频画面发送到电脑。
+Music uses the same AirPlay receiver but carries audio only; the iPhone's
+screen and video are never sent to the computer.
 
-1. 保持电脑和 iPhone/iPad 位于同一可信局域网，并启动 iPhoneMirror。
-2. 在音乐 App 的播放界面，或“控制中心 → 正在播放”面板中点击 AirPlay 音频按钮。
-3. 选择屏幕镜像所使用的同一个接收端名称，默认是 `iPhoneMirror AirPlay`。
-4. 程序会自动创建并选中无线来源，通过 Windows 播放收到的 PCM 音频。
+1. Keep the computer and the iPhone/iPad on the same trusted LAN, with
+   iPhoneMirror running.
+2. Tap the AirPlay audio button in the Music app's player, or in the "Control
+   Center → Now Playing" panel.
+3. Choose the same receiver name used for screen mirroring; the default is
+   `iPhoneMirror AirPlay`.
+4. The program creates and selects a wireless source automatically and plays
+   the received PCM audio through Windows.
 
-纯音乐会话的主预览显示“AirPlay 音乐”，分辨率区域显示“仅音频”。音量、静音和停止投放
-仍然可用；截图、独立预览、刷新画面和全屏属于视频工具，在没有视频流时会自动禁用。发送端
-随后开始屏幕镜像时，程序会切回正常视频预览并恢复这些工具。
+For a music-only session the main preview shows "AirPlay music" and the
+resolution area shows "Audio only". Volume, mute and stopping still work;
+screenshots, detached preview, refresh and full screen are video tools and are
+disabled automatically while there is no video stream. If the sender then
+starts screen mirroring, the program switches back to the normal video preview
+and enables these tools again.
 
-## 视频应用投屏
+## Video app casting
 
-视频应用投屏接收的是视频 App 内投屏按钮发送的影片，不是“控制中心 → 屏幕镜像”。两项
-功能使用同一个 AirPlay 接收端，但程序会按协议请求分流：屏幕镜像进入主界面设备列表，
-视频播放请求进入主窗口内的专用播放界面，不会互相当成对方的画面来源。
+Video app casting receives the video a video app sends from its own cast
+button; it is not "Control Center → Screen Mirroring". Both use the same
+AirPlay receiver, but the program routes them by protocol request: screen
+mirroring goes to the device list in the main window, video playback requests
+go to a dedicated player inside the main window, and neither is mistaken for
+the other's picture source.
 
-使用步骤：
+Steps:
 
-1. 保持电脑和 iPhone/iPad 位于同一可信局域网，并启动 iPhoneMirror。
-2. 点击左侧“设置”，确认“视频应用投屏”显示接收端已就绪。
-3. 在支持 AirPlay 的视频 App 内点击投屏按钮，选择与“屏幕镜像”相同的接收端名称。
-4. 关闭播放界面或在手机端停止投放即可结束；屏幕镜像服务不会受影响。
+1. Keep the computer and the iPhone/iPad on the same trusted LAN, with
+   iPhoneMirror running.
+2. Click "Settings" on the left and check that "Video app casting" shows the
+   receiver as ready.
+3. In a video app that supports AirPlay, tap its cast button and choose the
+   same receiver name as for "Screen Mirroring".
+4. Close the player, or stop casting on the phone, to finish; screen mirroring
+   is not affected.
 
-接收端目前支持 App 通过 HTTP(S) 地址投放的常规视频和 HLS。受 DRM、登录态或私有协议保护的
-内容可能无法播放；此时不代表控制中心的屏幕镜像功能异常。
+The receiver currently supports ordinary video and HLS that apps cast as
+HTTP(S) addresses. Content protected by DRM, sign-in state or private protocols
+may not play; that does not mean Control Center screen mirroring is broken.
 
-## 多设备与设备排序
+## Multiple devices and device order
 
-- 在“投屏来源”侧栏点击设备卡片切换当前来源；设置侧栏跟随当前来源。
-- 在卡片上按住约 350 ms 后拖动，相邻卡片会平滑让位，松开后保存顺序。
-- 在非当前设备卡片上点击右键，可以打开该设备的“同时投屏”，不停止当前设备。
-- 每台设备拥有独立采集状态、声音开关和预览窗口。
-- 新的无线设备刚连接时只自动切换一次，之后不会不断抢走当前选择。
-- 添加第二个来源时会自动打开“投屏来源”工作区；普通刷新或移除来源时会保留用户当前打开的面板。
+- Click a device card in the "Sources" sidebar to switch the current source;
+  the settings sidebar follows the current source.
+- Hold a card for about 350 ms and drag it; neighbouring cards move aside
+  smoothly, and the order is saved when you release.
+- Right-click a card other than the current one to "Mirror at the same time"
+  without stopping the current device.
+- Each device has its own capture state, sound switch and preview window.
+- A newly connected wireless device is switched to automatically only once,
+  and never keeps stealing the current selection afterwards.
+- Adding a second source opens the "Sources" workspace automatically; ordinary
+  refreshes or removing a source keep whatever panel you have open.
 
-程序没有写死无线或总设备数量上限，但每增加一路都需要独立解码、渲染和网络/USB 带宽。
-出现掉帧时，优先降低无线广播规格、关闭不需要的声音，并减少同时显示的高分辨率窗口。
+The program hard-codes no limit on wireless or total devices, but every extra
+stream needs its own decoding, rendering and network/USB bandwidth. If frames
+drop, first lower the wireless advertisement, turn off sound you do not need
+and reduce the number of high-resolution windows shown at once.
 
-## 画面、声音和预览工具
+## Picture, sound and preview tools
 
-### 声音
+### Sound
 
-- 勾选“在 Windows 播放声音”后，将当前设备 PCM 输出到 Windows 默认播放设备；
-- 音量滑块只改变本地播放音量；
-- 关闭声音不会影响视频采集；
-- 多个设备同时运行时，可以在各自独立窗口的右键菜单中分别控制声音。
+- With "Play sound on Windows" ticked, the current device's PCM goes to the
+  Windows default playback device;
+- The volume slider only changes local playback volume;
+- Turning sound off does not affect video capture;
+- With several devices running, control each one's sound from the context menu
+  of its detached window.
 
-### 预览与 OBS 工具
+### Preview and OBS tools
 
-- **刷新画面**：强制重绘当前预览，适合窗口恢复后画面没有及时更新；
-- **全屏预览**：当前设备进入全屏；
-- **独立窗口**：打开无标题、无控制面板的干净预览；
-- **截图**：将核心最新画面帧保存为 PNG，不包含软件 UI。
+- **Refresh picture**: forces the current preview to redraw, useful when the
+  picture did not update after a window was restored;
+- **Full-screen preview**: the current device goes full screen;
+- **Detached window**: opens a clean preview with no title bar or controls;
+- **Screenshot**: saves Core's latest frame as a PNG, without any app UI.
 
-## 独立窗口与全屏
+## Detached windows and full screen
 
-独立窗口会按设备真实画面比例缩放，拖动边缘时保持比例。其圆角由设备型号决定，并非统一的
-装饰圆角。已知直角屏设备保持直角；用户也可以在右键菜单中手动去除或恢复圆角。
+Detached windows scale to the device's real picture proportions and keep the
+ratio while you drag their edges. Their corners come from the device model and
+are not generic decorative corners. Devices with known square screens keep
+square corners; you can also remove or restore the corners by hand from the
+context menu.
 
-独立窗口操作：
+Detached window controls:
 
-- 拖动窗口任意可移动区域调整位置；
-- 拖动边缘和四角等比例缩放；
-- 双击窗口、按 `F11` 或 `Alt+Enter` 进入/退出全屏；
-- 全屏状态按 `Esc` 退出；
-- 右键菜单提供置顶、锁定窗口、去除/恢复圆角、向左旋转、向右旋转、静音和关闭。
+- drag any movable area of the window to move it;
+- drag the edges and corners to resize proportionally;
+- double-click the window, press `F11` or `Alt+Enter` to enter or leave full
+  screen;
+- press `Esc` to leave full screen;
+- the context menu offers always on top, lock window, remove/restore corners,
+  rotate left, rotate right, mute and close.
 
-当只有一个设备连接时，“静音”子菜单只显示“静音该窗口”；超过一个设备时会增加
-“静音其他窗口”，方便保留当前设备声音并快速关闭其他会话的声音。
+With only one device connected, the "Mute" submenu shows only "Mute this
+window"; with more than one it adds "Mute other windows", so you can keep the
+current device's sound and quickly silence the other sessions.
 
-## 输出、直播与录制
+## Output, streaming and recording
 
-投屏开始后，点击左侧“输出”可以：
+Once mirroring has started, click "Output" on the left to:
 
-- 将当前投屏画面录制为 MP4；
-- 推送到 RTMP、SRT 或 WebRTC/WHIP 端点；
-- 安装并启动 `iPhoneMirror Virtual Camera`，供 OBS、会议软件和浏览器选择。
+- record the current mirrored picture as MP4;
+- stream to an RTMP, SRT or WebRTC/WHIP endpoint;
+- install and start `iPhoneMirror Virtual Camera`, for OBS, meeting software
+  and browsers to choose.
 
-![输出设置](images/user-guide/output-recording1.png)
+![Output settings](images/user-guide/output-recording1.png)
 
-录制、推流和虚拟摄像头默认使用当前预览的实际输出分辨率；需要时可在对应选项卡中
-手动改为其他尺寸。
+Recording, streaming and the virtual camera default to the current preview's
+real output resolution; change the size by hand in the matching tab when
+needed.
 
-点击“开始录制”后会立即录制到临时文件；点击“停止输出”并完成 MP4 封装后，再选择
-保存位置和文件名。取消保存不会删除录制，重新打开窗口或重启应用后仍会再次提示。
-投屏音频可用时会一并输出；MP4、RTMP 和 SRT 使用 AAC，WHIP 使用 Opus。音频暂不可用
-不会阻止纯视频录制或推流。虚拟摄像头只提供视频，需要声音时 OBS 30.1+ 可添加
-“应用程序音频捕获”并选择 `iPhoneMirror.exe`。独立窗口采集仍是无需安装虚拟摄像头的
-稳定回退方式：
+"Start recording" records into a temporary file immediately; after "Stop
+output" and once the MP4 is finalised, you choose where to save it and its file
+name. Cancelling the save does not delete the recording: you are asked again
+when the window reopens or the app restarts. Mirrored audio is included when
+available; MP4, RTMP and SRT use AAC, WHIP uses Opus. Audio being unavailable
+never blocks video-only recording or streaming. The virtual camera provides
+video only; for sound, OBS 30.1+ can add "Application Audio Capture" with
+`iPhoneMirror.exe`. Capturing the detached window remains the stable fallback
+that needs no virtual camera installed:
 
-1. 在 iPhoneMirror 中为目标设备打开“独立窗口”。
-2. 打开 OBS，添加“窗口采集”。
-3. 选择标题包含 `iPhoneMirror` 和设备名称的独立预览窗口。
-4. 捕获方法优先选择 Windows Graphics Capture。
-5. 在 OBS 中执行“变换 → 适配屏幕”。
+1. In iPhoneMirror, open a "Detached window" for the target device.
+2. In OBS, add a "Window Capture".
+3. Choose the detached preview window whose title contains `iPhoneMirror` and
+   the device name.
+4. Prefer the Windows Graphics Capture method.
+5. In OBS, use "Transform → Fit to screen".
 
-如果 OBS 已经捕获桌面音频，不要再重复捕获同一个 iPhoneMirror 输出，否则会产生回声。
-多 GPU 笔记本应让 OBS 与 iPhoneMirror 使用同一块 GPU。详细说明见
-[OBS 输出文档](OBS_OUTPUT.md)。
+If OBS already captures desktop audio, do not capture the same iPhoneMirror
+output again, or you will get an echo. On multi-GPU laptops, run OBS and
+iPhoneMirror on the same GPU. See the [OBS output notes](OBS_OUTPUT.md) for
+details.
 
-## 截图与实时日志
+## Screenshots and the live log
 
-点击“截图”后会先打开保存位置对话框，并以 PNG 保存。它直接读取解码后的最新帧，
-因此不会包含鼠标、主窗口边框、按钮或日志。
-没有收到有效视频帧时，截图会提示“无可用画面”，而不是保存一张黑色占位图。
+"Screenshot" first opens a save dialog and saves a PNG. It reads the latest
+decoded frame directly, so it never includes the mouse pointer, main window
+borders, buttons or the log. When no valid video frame has arrived, it says "No
+picture available" instead of saving a black placeholder.
 
-按 `Ctrl+L` 展开或收起实时日志。日志适合确认：
+Press `Ctrl+L` to show or hide the live log. The log helps confirm:
 
-- Apple 设备是否枚举成功；
-- USB 握手是否完成；
-- AirPlay 是否收到连接和媒体请求；
-- 解码器是否收到有效帧；
-- 设备切换或停止时是否完成清理。
+- whether the Apple device was enumerated;
+- whether the USB handshake completed;
+- whether AirPlay received connection and media requests;
+- whether the decoder received valid frames;
+- whether cleanup completed on device switch or stop.
 
-“清空视图”只清除当前显示。主程序采集日志和驱动管理器日志仍保留在磁盘，提交问题时请同时
-提供错误时间点、连接方式、设备型号和 iOS 版本，不要公开粘贴完整 UDID、配对记录或 USB 抓包。
+"Clear view" only clears what is displayed. The main program's capture log
+and the driver manager's log stay on disk; when reporting a problem, include
+the time of the error, the connection type, the device model and the iOS
+version, and do not publicly paste full UDIDs, pairing records or USB captures.
 
-驱动管理器日志：
+Driver manager logs:
 
 - `%LOCALAPPDATA%\iPhoneMirror.Driver\Logs\driver-ui.log`
 - `%ProgramData%\iPhoneMirror.Driver`
 
-![诊断与实时日志](images/user-guide/update-date.png)
+![Diagnostics and live log](images/user-guide/update-date.png)
 
-## 高级 USB 设置
+## Advanced USB settings
 
-高级设置只针对有线设备，并且只在当前设备尚未开始投屏时显示。
+Advanced settings apply only to wired devices and are shown only before the
+current device starts mirroring.
 
-1. 连续点击主窗口右下角版本号 5 次。
-2. 点击左侧“设置”，在设置侧栏底部点击“高级设置”。
-3. 输入 USB 请求宽度和高度，允许范围为 16–8192。
-4. 点击“应用”后，该设备忽略普通画面预设，直接使用自定义 QuickTime/HPD1 尺寸。
-5. 点击“关闭高级模式”恢复普通预设。
+1. Click the version number at the bottom right of the main window 5 times in
+   a row.
+2. Click "Settings" on the left, then "Advanced settings" at the bottom of the
+   settings sidebar.
+3. Enter the USB request width and height, from 16 to 8192.
+4. After "Apply", this device ignores the ordinary picture presets and uses the
+   custom QuickTime/HPD1 size directly.
+5. Click "Turn off advanced mode" to return to the ordinary presets.
 
 > [!WARNING]
-> 自定义尺寸属于协议实验功能。错误的宽高、方向或设备不支持的尺寸可能导致黑屏、裁切、
-> USB 重连失败，甚至需要重新插拔设备。日常使用优先选择 A 演示模式和原生画质。
+> Custom sizes are a protocol experiment. A wrong width, height or orientation,
+> or a size the device does not support, can cause a black screen, cropping,
+> failed USB reconnects, or even require unplugging and reconnecting the
+> device. For everyday use prefer A demo mode and native quality.
 
-## 语言与快捷键
+## Language and shortcuts
 
-点击左侧“设置”，在“应用设置”中选择“跟随系统”、简体中文、繁体中文（香港）或 English，
-并切换跟随系统、深色或浅色主题。主题切换会同步刷新当前已打开的输出、关于、更新、提示和
-驱动管理器等子窗口背景。
-驱动管理器由主程序打开时会继承主程序当前语言；单独启动时使用系统/保存的语言设置。
+Click "Settings" on the left and, under "App settings", choose "Follow
+system", Simplified Chinese, Traditional Chinese (Hong Kong) or English, and
+switch between the follow-system, dark and light themes. Changing the theme
+also refreshes the backgrounds of open child windows such as output, about,
+update, prompts and the driver manager. A driver manager opened from the main
+program inherits its current language; started on its own, it uses the system
+or saved language setting.
 
-| 快捷键 | 操作 |
+| Shortcut | Action |
 |---|---|
-| `F11` / `Esc` | 进入/退出全屏 |
-| `Alt+Enter` | 独立窗口进入/退出全屏 |
-| `F5` | 刷新设备 |
-| `Ctrl+R` | 强制刷新当前画面 |
-| `Ctrl+Shift+P` | 打开当前设备独立预览 |
-| `Ctrl+L` | 显示/隐藏实时日志 |
-| `Ctrl+M` | 静音/恢复当前设备 |
-| `Ctrl+S` | 截图 |
+| `F11` / `Esc` | Enter/leave full screen |
+| `Alt+Enter` | Detached window full screen on/off |
+| `F5` | Refresh devices |
+| `Ctrl+R` | Force-refresh the current picture |
+| `Ctrl+Shift+P` | Open a detached preview of the current device |
+| `Ctrl+L` | Show/hide the live log |
+| `Ctrl+M` | Mute/unmute the current device |
+| `Ctrl+S` | Screenshot |
 
-## 常见问题
+## Troubleshooting
 
-### 有线设备能看到，但点击开始后黑屏
+### The wired device is listed, but the picture is black after starting
 
-如果开始投屏后可以正常看到主屏幕，但打开 beIN CONNECT 等视频 App 后才变为持续黑屏，
-通常是 iOS 的 DRM/FairPlay 保护限制。iPhoneMirror 会在本会话先出现过正常画面、随后连续
-至少 8 秒收到近乎全黑且色度中性的画面后显示检查提示，并保持投屏会话连接；受来源 App
-策略影响，USB 音频可能继续存在，也可能同时不可用。返回普通界面后，提示和黑屏说明会自动
-关闭。正常影片的长黑场、全黑页面、锁屏或画面输出异常仍可能产生相似现象，因此提示只表示
-“疑似受保护内容”，不会尝试绕过 iOS 或内容提供方实施的保护。
+If the home screen mirrors normally after starting, but the picture turns
+black and stays black when you open a video app such as beIN CONNECT, it is
+usually iOS's DRM/FairPlay protection. When this session has already shown a
+normal picture and then receives a nearly all-black, chroma-neutral picture for
+at least 8 seconds in a row, iPhoneMirror shows a notice and keeps the
+mirroring session connected; depending on the source app's policy, USB audio
+may continue or may be unavailable too. When you return to an ordinary screen,
+the notice and the black-screen explanation close automatically. Long black
+scenes in normal films, all-black pages, the lock screen or picture output
+problems can look similar, so the notice only means "possibly protected
+content", and the app never tries to bypass protection enforced by iOS or the
+content provider.
 
-如果未出现受保护内容提示，或在主屏幕也始终黑屏，请继续按下面步骤排查普通采集故障：
+If no protected-content notice appears, or even the home screen stays black,
+troubleshoot an ordinary capture failure:
 
-1. 确认手机已解锁并信任电脑。
-2. 打开驱动管理器，选择准确的型号和设备名称，执行“一键安装全部驱动”。
-3. 按提示重新插拔数据线。
-4. 默认使用 A 演示模式和“原生”画质。
-5. 展开实时日志，检查是否完成 USB 握手和 H.264 解码器初始化。
-6. 仍失败时尝试另一条支持数据传输的线缆和电脑 USB 端口。
+1. Check that the phone is unlocked and trusts the computer.
+2. Open the driver manager, choose the exact model and device name, and run
+   "Install all drivers".
+3. Unplug and reconnect the cable when prompted.
+4. Use A demo mode and "Native" quality by default.
+5. Open the live log and check that the USB handshake and H.264 decoder
+   initialisation completed.
+6. If it still fails, try another data-capable cable and another USB port on
+   the computer.
 
-### 无线列表找不到 iPhoneMirror
+### iPhoneMirror is missing from the wireless list
 
-1. 确认电脑和手机在同一局域网，关闭访客网络/AP 隔离。
-2. 确认 Windows 网络类型为“专用网络”。
-3. 打开左侧“设置”，修改接收端名称后点击“应用”，等待接收服务重新发布。
-4. 在手机上先停止旧的屏幕镜像，再重新打开列表。
-5. 检查防火墙是否允许 `iPhoneMirror.WirelessHost.exe` 访问专用网络。
+1. Check that the computer and phone are on the same LAN, and turn off guest
+   networks/AP isolation.
+2. Check that the Windows network type is "Private network".
+3. Open "Settings" on the left, change the receiver name and click "Apply",
+   then wait for the receiver to be advertised again.
+4. Stop the old screen mirroring on the phone first, then reopen the list.
+5. Check that the firewall allows `iPhoneMirror.WirelessHost.exe` on private
+   networks.
 
-### 无线组件提示“损坏的映像”或 `0xc0e90002`
+### The wireless component reports "Bad Image" or `0xc0e90002`
 
-1. 确认错误码为 `0xc0e90002`；它代表 Windows 代码完整性策略拦截，不是位数不匹配。
-2. 下载并运行同一 Release 的 `iPhoneMirror-Setup-v*-x64.exe`，不要继续使用旧 ZIP 目录。
-3. 若必须使用绿色版，删除旧解压目录，在原始 ZIP 的“属性”中勾选“解除锁定”，再解压。
-4. 用 Release 的 `SHA256SUMS.txt` 校验 ZIP；若哈希不一致，重新下载。
-5. 受组织 WDAC 策略管理的电脑仍可能禁止未商业签名组件，需要由管理员批准发布者或路径。
+1. Check that the error code is `0xc0e90002`; it means Windows code integrity
+   policy blocked the file, not a bitness mismatch.
+2. Download and run `iPhoneMirror-Setup-v*-x64.exe` from the same Release
+   instead of continuing to use the old ZIP folder.
+3. If you must use the portable version, delete the old extracted folder, tick
+   "Unblock" in the original ZIP's Properties, then extract it.
+4. Verify the ZIP with the Release's `SHA256SUMS.txt`; download again if the
+   hash does not match.
+5. Computers managed by an organisation's WDAC policy may still block
+   components without a commercial signature; an administrator must approve the
+   publisher or path.
 
-### 无线画面卡顿或帧率不足
+### The wireless picture stutters or the frame rate is low
 
-1. 在连接前将 AirPlay 规格改为 720p 30 fps 或 540p 30 fps。
-2. 尽量使用 5 GHz/6 GHz Wi-Fi，让电脑使用有线网络接入路由器。
-3. 减少同时连接的无线设备数量。
-4. 关闭不需要的预览窗口和声音。
-5. 修改规格后必须在 iPhone 上重新连接，正在进行的会话不会自动降档。
+1. Before connecting, change the AirPlay format to 720p 30 fps or 540p 30 fps.
+2. Use 5 GHz/6 GHz Wi-Fi where possible, and connect the computer to the
+   router by cable.
+3. Reduce the number of wireless devices connected at once.
+4. Close preview windows and sound you do not need.
+5. After changing the format, reconnect from the iPhone; a running session is
+   not downgraded automatically.
 
-### 手机端名称没有更新
+### The name on the phone does not update
 
-点击“应用”后会重启广播。iOS 可能短暂缓存旧的 DNS-SD 名称；先停止镜像，等待数秒后重新打开
-“控制中心 → 屏幕镜像”。名称只接受安全的 ASCII 字符，非法字符会被自动过滤。
+"Apply" restarts advertising. iOS may briefly cache the old DNS-SD name; stop
+mirroring, wait a few seconds, then reopen "Control Center → Screen
+Mirroring". Names accept only safe ASCII characters; invalid characters are
+removed automatically.
 
-### OBS 捕获黑屏
+### OBS captures a black picture
 
-1. 使用“独立窗口”，不要捕获主界面的预览布局区域。
-2. 将捕获方法改为 Windows Graphics Capture。
-3. 让 OBS 和 iPhoneMirror 使用同一块 GPU。
-4. 先确认独立窗口本身已经收到画面，再创建 OBS 来源。
+1. Use a "Detached window" rather than capturing the preview area of the main
+   window.
+2. Change the capture method to Windows Graphics Capture.
+3. Run OBS and iPhoneMirror on the same GPU.
+4. Check that the detached window itself shows a picture before creating the
+   OBS source.
 
-### 出现驱动错误但不想自行排查
+### Driver errors you would rather not troubleshoot yourself
 
-可以加入 QQ 群 **1050045279** 交流日志和设备环境；也可以先使用爱思投屏完成一次正常有线投屏，
-让 Apple 驱动环境完成初始化，再返回 iPhoneMirror。提交截图或日志前请隐藏 UDID、序列号和通知内容。
+You can join QQ group **1050045279** to share logs and device environments, or
+first complete one normal wired mirroring session with i4 AirPlayer so that
+Apple's driver environment is initialised, then return to iPhoneMirror. Hide
+UDIDs, serial numbers and notification content before sharing screenshots or
+logs.
 
-## 安全与隐私
+## Security and privacy
 
-- USB 视频、AirPlay 视频和音频在本机处理，不经过 iPhoneMirror 云端中继；
-- AirPlay 仍属于局域网服务，只应在可信专用网络中开启；
-- 不要公开 UDID、配对记录、完整驱动实例路径或 USB 抓包；
-- 驱动安装、修复和卸载需要管理员权限，主程序正常投屏不需要修改系统驱动；
-- 本项目与 Apple Inc. 无隶属、赞助或认可关系。
+- USB video, AirPlay video and audio are processed on this computer and never
+  pass through an iPhoneMirror cloud relay;
+- AirPlay is still a LAN service and should only be turned on in trusted
+  private networks;
+- Do not publish UDIDs, pairing records, full driver instance paths or USB
+  captures;
+- Driver installation, repair and removal need administrator rights; normal
+  mirroring in the main program never modifies system drivers;
+- This project is not affiliated with, sponsored or endorsed by Apple Inc.

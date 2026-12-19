@@ -65,9 +65,9 @@ int main() {
     check(wired_capture_ready(idle),
         "installed-but-idle usbmuxd with the rule installed is ready");
     const auto idle_text = describe(idle);
-    check(mentions(idle_text, L"正常状态"),
+    check(mentions(idle_text, L"normal state"),
         "the idle diagnostic says the state is normal");
-    check(!mentions(idle_text, L"请安装 usbmuxd"),
+    check(!mentions(idle_text, L"please install usbmuxd"),
         "the idle diagnostic does not tell the user to install usbmuxd");
 
     // A device that is attached and openable still needs usbmuxd running for
@@ -118,12 +118,12 @@ int main() {
     absent.usbmuxd = UsbmuxdAvailability::NotInstalled;
     const auto absent_text = describe(absent);
     check(mentions(absent_text, L"usbmuxd"), "diagnostic names usbmuxd");
-    check(mentions(absent_text, L"请安装 usbmuxd"),
+    check(mentions(absent_text, L"please install usbmuxd"),
         "the absent case tells the user to install usbmuxd");
 
     // A ready system should not tell the user to install anything.
     const auto ready_text = describe(ready_report());
-    check(!mentions(ready_text, L"未安装"),
+    check(!mentions(ready_text, L"not installed"),
         "the ready diagnostic reports no missing rule");
 
     if (failures != 0) {

@@ -32,6 +32,10 @@ public:
         return uuid_;
     }
     [[nodiscard]] const std::string& name() const noexcept { return name_; }
+    // Whether FFmpeg created a video decode queue on this device. Without one
+    // (software rasterisers, GPUs without Vulkan Video) the decoder should not
+    // offer Vulkan to libavcodec at all: it would fail on every sequence.
+    [[nodiscard]] bool can_decode_video() const noexcept;
 
 private:
     AVBufferRef* device_{};

@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Builds the portable Linux app (its own Qt, FFmpeg and libplacebo, plus the
+# Wi-Fi decoder) on every push to the Linux branches, runs the tests, and
+# publishes it as a GitHub pre-release tagged linux-<version>. The Windows
+# release (release.yml, v* tags) is separate.
+name: Publish Linux portable release
+run-name: Linux portable release ${{ github.ref_name }} @ ${{ github.sha }}
+
+on:
+  push:
+    branches: [main, linux-port, claude/laughing-fermi-3n01r5]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      VERSION: 0.1.${{ github.run_number }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes ninja-build patchelf nasm \
+            autoconf automake libtool libcurl4-openssl-dev \
+            libusb-1.0-0-dev libssl-dev libudev-dev libavcodec-dev libavutil-dev libswscale-dev \
+            libavformat-dev libpipewire-0.3-dev libplacebo-dev libvulkan-dev pkg-config \
+            qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-wayland \
+            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
+            qml6-module-qtquick-templates qml6-module-qtquick-window \
+            qml6-module-qtqml-workerscript python3 python3-dbus python3-gi dbus
+
+      - name: Build and test
+        run: |
+          cmake -S . -B build/test -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/test
+          ctest --test-dir build/test --output-on-failure
+
+      - name: Cache the Wi-Fi decoder's FFmpeg build
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/iphonemirror
+          key: wireless-decoder-${{ hashFiles('scripts/linux/setup-wireless.sh', 'scripts/patch_coredevice_ffmpeg.py', 'third_party/rplayhub/**', 'tools/linux_wireless/decoder.c') }}
+
+      - name: Build the Wi-Fi decoder
+        run: scripts/linux/setup-wireless.sh
+
+      - name: Build usbmuxd with capture support
+        run: scripts/linux/build-usbmuxd.sh build/usbmuxd
+
+      - name: Build the portable app
+        run: |
+          IPHONEMIRROR_DECODER="$HOME/.local/share/iphonemirror/decoder/iphonemirror-wireless-decoder" \
+          IPHONEMIRROR_USBMUXD="$PWD/build/usbmuxd" \
+            scripts/linux/make-portable.sh dist
+          test -x dist/iphonemirror-linux-x86_64/bin/iphonemirror
+          test -x dist/iphonemirror-linux-x86_64/libexec/iphonemirror/iphonemirror-wireless-decoder
+          test -x dist/iphonemirror-linux-x86_64/libexec/iphonemirror/usbmuxd/usbmuxd
+          test -x dist/iphonemirror-linux-x86_64/setup-usbmuxd.sh
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iphonemirror-${{ env.VERSION }}-linux-x86_64
+          path: |
+            dist/iphonemirror-*.tar.gz
+            dist/iphonemirror-*.tar.gz.sha256
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="linux-$VERSION"
+          cat > notes.md <<EOF
+          Portable Linux build of \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::7}.
+
+          It carries its own Qt, FFmpeg and libplacebo, the Wi-Fi decoder, and a
+          usbmuxd that supports screen capture. Needs
+          glibc 2.39 or newer, a Vulkan driver, X11 or Wayland, PipeWire, libudev,
+          libusb and usbmuxd.
+
+          \`\`\`
+          tar xzf iphonemirror-$VERSION-linux-x86_64.tar.gz
+          cd iphonemirror-linux-x86_64
+          ./iphonemirror          # run in place
+          ./install.sh            # or install for this user (menu entry + command)
+          sudo ./setup-usbmuxd.sh # once, for USB: distro usbmuxd 1.1.1 cannot capture
+          ./setup-control.sh      # once, for touch control and Wi-Fi (needs uv)
+          \`\`\`
+          See README.txt in the folder for details.
+          EOF
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "iPhone Mirror for Linux $VERSION" --notes-file notes.md \
+            dist/iphonemirror-*.tar.gz dist/iphonemirror-*.tar.gz.sha256

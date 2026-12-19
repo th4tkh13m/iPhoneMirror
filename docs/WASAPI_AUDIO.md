@@ -1,33 +1,44 @@
-# iPhone 系统音频的 Windows 播放链路
+# Windows playback path for iPhone system audio
 
-QuickTime `EAT!` 包携带 48 kHz、双声道、16-bit signed little-endian、交错 PCM。
-每包 1024 个音频帧（4096 字节，约 21.33 ms）。
+QuickTime `EAT!` packets carry 48 kHz, two-channel, 16-bit signed
+little-endian, interleaved PCM. Each packet holds 1024 audio frames (4096
+bytes, about 21.33 ms).
 
-当前生产路径：
+Current production path:
 
 ```text
 USB EAT! / CMSampleBuffer sdat
-  -> 有界 PCM 环形缓冲（USB 线程只做短拷贝）
-  -> 独立 MMCSS "Pro Audio" 线程
+  -> bounded PCM ring buffer (the USB thread only makes a short copy)
+  -> dedicated MMCSS "Pro Audio" thread
   -> IAudioClient3 shared/event-driven
-  -> 默认 Windows 多媒体播放设备
+  -> default Windows multimedia playback device
 ```
 
-若默认设备不直接接受 PCM16/48 kHz/双声道，代码会重新创建 `IAudioClient`，使用
-`AUTOCONVERTPCM | SRC_DEFAULT_QUALITY` 让 Windows 音频引擎完成采样率、声道和
-PCM/float 转换。音频失败不会终止 USB 或视频会话。
+If the default device does not accept PCM16/48 kHz/two channels directly, the
+code recreates the `IAudioClient` with `AUTOCONVERTPCM | SRC_DEFAULT_QUALITY`
+so that the Windows audio engine converts the sample rate, channels and
+PCM/float format. An audio failure never ends the USB or video session.
 
-环形缓冲采用低延迟策略：启动时保留约 3 个 Apple 包，填充设备端点后约有 42 ms
-抖动余量；积压超过高水位时丢弃最旧 PCM，避免断点或设备切换后声音延迟无限增加。
+The ring buffer favours low latency: at start it keeps about 3 Apple packets,
+which leaves about 42 ms of jitter margin once the device endpoint is filled.
+When the backlog passes the high-water mark the oldest PCM is dropped, so the
+sound delay cannot grow without bound after a stall or a device switch.
 
-GUI 的播放开关只控制本地 WASAPI 增益，不关闭 QuickTime `HPA1/EAT!` 音频协商，
-因此静音后可在同一 USB 会话中立即恢复。音量为 0–100% 线性 PCM16 增益；开关或
-滑块变化会在一个端点缓冲区内渐变，减少突变爆音。
+The GUI's playback switch only controls the local WASAPI gain and does not
+turn off the QuickTime `HPA1/EAT!` audio negotiation, so sound comes back
+immediately within the same USB session after muting. Volume is a linear
+0–100% PCM16 gain; changes of the switch or slider ramp over one endpoint
+buffer to reduce clicks.
 
-真机默认端点实测：`IAudioClient3`、480 帧 engine period、1056 帧 endpoint buffer；
-98 秒 GUI 会话连续提交 4,704,096 个音频帧，持续播放欠载为 0。
+Measured on a real device with the default endpoint: `IAudioClient3`, a
+480-frame engine period and a 1056-frame endpoint buffer; a 98-second GUI
+session submitted 4,704,096 audio frames continuously with zero sustained
+underruns.
 
-参考：
+On Linux the same queue policy (`Audio/PcmBufferPolicy`) feeds PipeWire; see
+[LINUX_PORT.md](LINUX_PORT.md).
+
+References:
 
 - [Microsoft low-latency audio](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/low-latency-audio)
 - [IAudioClient3::InitializeSharedAudioStream](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient3-initializesharedaudiostream)

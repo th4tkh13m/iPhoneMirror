@@ -23,8 +23,11 @@
 > - 修改说明与进度：[docs/LINUX_PORT.md](docs/LINUX_PORT.md)
 > - 许可不变：GNU GPL v3.0 only。本分支新增代码同样以 GPL-3.0-only 发布。
 >
-> Linux 适配尚未完成，**当前分支不产出可用的 Linux 发布包**。下方原有说明描述的
-> 是上游 Windows 版本的能力，请以 `docs/LINUX_PORT.md` 的状态表为准。
+> 本分支包含一个 Linux 版 Qt 应用：可通过 USB 或 Wi-Fi 镜像 iPhone/iPad，并可通过
+> 设备的开发者服务或以蓝牙键盘鼠标的方式进行控制。每次推送到 `linux-port` 都会在本仓库的
+> [Releases 页面](https://github.com/K1ngOfPugs/iPhoneMirror/releases)发布便携版；
+> 安装方法与源码构建见 [docs/LINUX_APP.md](docs/LINUX_APP.md)（英文）。除非另有说明，
+> 下方原有说明描述的是上游 Windows 版本的能力。
 > 本分支与上游作者无关联，问题请勿提交到上游仓库。
 
 <p align="center">
@@ -68,7 +71,7 @@ iPhoneMirror 是一个面向 Windows 10/11 x64 的本地 iPhone/iPad 投屏与�
 
 > [!TIP]
 > 从安装驱动到 USB、AirPlay、多设备、独立窗口和 OBS 的完整步骤，请阅读
-> [完整使用教程](docs/USER_GUIDE.md)。
+> [完整使用教程](docs/USER_GUIDE.zh-CN.md)。
 
 ## 核心亮点
 
@@ -132,7 +135,7 @@ iPhoneMirror 的蓝牙控制受 iOS 辅助触控和 Windows 蓝牙外设模式�
 应用主题在主界面的“设置 → 应用设置”中设置。
 网络不可用或检查超时不会影响正常启动。
 
-完整操作说明见 [使用教程](docs/USER_GUIDE.md)。
+完整操作说明见 [使用教程](docs/USER_GUIDE.zh-CN.md)。
 
 目标电脑仍需要以下任一 Apple 官方组件：
 

@@ -89,6 +89,9 @@ private:
     int wait_ms_{};
     int last_state_{-1};
     int failures_{};
+    // Sessions in a row that ended because the device left the capture
+    // configuration: the mark of a usbmuxd (1.1.1) that cannot serve it.
+    int mux_failures_{};
     bool protected_{};
     bool stalled_{};
     bool muted_{};

@@ -1,77 +1,98 @@
-# Windows 低延迟解码与显示路径
+# Low-latency decode and display path on Windows
 
-## 结论
+## Conclusion
 
-公开实现均将 USB 接收、H.264 解码和显示拆成独立阶段。高性能实现不会把每帧转成
-BGRA/RGB 后交给 WPF/QImage，而是让系统解码器和 GPU sink 直接消费视频帧。
+Every public implementation splits USB reception, H.264 decoding and display
+into separate stages. High-performance implementations do not turn each frame
+into BGRA/RGB and hand it to WPF/QImage; they let the system decoder and a GPU
+sink consume the video frames directly.
 
-本项目当前生产路径：
+This project's current production path:
 
 ```text
 QuickTime USB FEED
-  -> AVCC 转 Annex-B
-  -> 有界压缩包 FIFO / 独立 Media Foundation 解码线程
-  -> MF_MT_VIDEO_NO_FRAME_ORDERING（实时顺序流）
-  -> 已解码帧 mailbox（积压超过 2 帧时跳到最新完整帧）
-  -> D3D11 Y/UV 纹理 + pixel shader
-  -> 主界面：HwndHost flip-model swapchain
-  -> 独立窗口：DirectComposition premultiplied-alpha swapchain
+  -> AVCC to Annex-B
+  -> bounded compressed-packet FIFO / dedicated Media Foundation decode thread
+  -> MF_MT_VIDEO_NO_FRAME_ORDERING (real-time ordered stream)
+  -> decoded-frame mailbox (skips to the newest complete frame when more than 2 are queued)
+  -> D3D11 Y/UV textures + pixel shader
+  -> main window: HwndHost flip-model swapchain
+  -> detached windows: DirectComposition premultiplied-alpha swapchain
   -> Present(vsync)
 ```
 
-WPF 不再逐帧调用 `im_copy_latest_video_frame_scaled`，也不再创建或更新
-`WriteableBitmap`。
+WPF no longer calls `im_copy_latest_video_frame_scaled` for every frame, and no
+longer creates or updates a `WriteableBitmap`.
 
-独立窗口使用 `WS_EX_NOREDIRECTIONBITMAP` 与
-`CreateSwapChainForComposition`。像素着色器对 Apple 官方 iPhone 17 Pro Product
-Bezel 的 1:1 Screen 蒙版进行连续圆角覆盖（`R = 0.1784 × 短边`，
-`n = 2.36`），并输出 premultiplied alpha。因此透明边缘由 DWM 合成，
-不再经过 1-bit `SetWindowRgn` 裁剪。
+Detached windows use `WS_EX_NOREDIRECTIONBITMAP` and
+`CreateSwapChainForComposition`. The pixel shader applies a continuous
+rounded-corner coverage from the 1:1 Screen mask of Apple's official iPhone 17
+Pro Product Bezel (`R = 0.1784 × short side`, `n = 2.36`) and outputs
+premultiplied alpha. The transparent edges are therefore composited by DWM
+rather than clipped with a 1-bit `SetWindowRgn`.
 
-## 本地渲染分辨率上限
+## Local render resolution cap
 
-GUI 的原生/1080p/720p/540p 是 Windows 渲染上限，不改变 QuickTime、USB H.264
-传输或 Media Foundation 解码尺寸。长短边会随手机旋转自动对应，例如 1206×2622
-竖屏源在 540p 档的上限为约 442×960。
+The GUI's native/1080p/720p/540p options are Windows render caps; they do not
+change the QuickTime, USB H.264 transport or Media Foundation decode size. The
+long and short sides follow the phone's rotation: for example, a 1206×2622
+portrait source is capped at about 442×960 at the 540p setting.
 
-- 当 HWND 实际显示区域小于所选上限时，继续单遍 `NV12 → SwapChain`，避免二次采样；
-- 当全屏或 OBS 窗口超过上限时，先渲染到受限 BGRA GPU 纹理，再线性缩放到
-  SwapChain；
-- 中间纹理只在 D3D worker 线程创建，宽高限制以一个 64-bit atomic 同步；
-- 每次 RTV/SRV 角色切换都显式解绑，避免 D3D11 隐式资源冲突。
+- When the HWND's real display area is smaller than the chosen cap, rendering
+  stays a single `NV12 → SwapChain` pass, avoiding a second resample;
+- When full screen or the OBS window exceeds the cap, the frame is first
+  rendered into a capped BGRA GPU texture, then scaled linearly into the
+  SwapChain;
+- The intermediate texture is created only on the D3D worker thread, and the
+  size cap is synchronised through one 64-bit atomic;
+- Every RTV/SRV role switch unbinds explicitly, avoiding implicit D3D11
+  resource hazards.
 
-因此该设置能降低大窗口的像素着色/显存带宽，但不会降低 USB 带宽、H.264 解码负载
-或改变截图读取的原始解码帧。
+The setting therefore reduces pixel shading and video memory bandwidth for
+large windows, but does not reduce USB bandwidth or H.264 decode load, nor
+change the original decoded frames that screenshots read.
 
-## 真机数据（iPhone18,3 / iOS 26.5.2）
+## Real-device data (iPhone18,3 / iOS 26.5.2)
 
-- QuickTime 输入：约 58.5 fps。
-- 修复前 MFT 发布：255 / 451，约 33.0 fps。
-- 修复后 MFT 发布：452 / 466，约 56.8 fps。
-- 独立 D3D11 真机测试：MFT 输出 330 帧，swapchain 呈现 317 帧，流阶段约 57–58 fps。
-- 分辨率：1206 x 2622；NV12 stride 1216。
-- MFT 分配高度为 2624，可见高度为 2622。UV 平面必须按分配高度定位。
-- 禁止无必要的 frame ordering 后，MFT 第 120/240/360/480 帧的输入与输出 PTS
-  逐帧相等，不再出现约 14 帧（约 233 ms）的周期性滞后。
-- 修复后的 GUI 实测约 59–60 次呈现/秒，USB 接收至选帧通常约 5–19 ms。
-- 540p/24fps GUI 回归：主窗口单遍 326×709；OBS 窗口两遍 442×960；第 300 帧
-  24.00 fps、第 600 帧 23.85 fps，未出现 D3D11 资源错误。
+- QuickTime input: about 58.5 fps.
+- MFT output before the fix: 255 / 451, about 33.0 fps.
+- MFT output after the fix: 452 / 466, about 56.8 fps.
+- Standalone D3D11 real-device test: the MFT output 330 frames and the
+  swapchain presented 317, about 57–58 fps in the streaming phase.
+- Resolution: 1206 x 2622; NV12 stride 1216.
+- The MFT allocates a height of 2624, of which 2622 are visible. The UV plane
+  must be located by the allocated height.
+- With needless frame ordering disabled, the input and output PTS of MFT frames
+  120/240/360/480 are identical frame for frame; the periodic lag of about 14
+  frames (about 233 ms) is gone.
+- The fixed GUI measured about 59–60 presents per second, with typically 5–19 ms
+  from USB reception to frame selection.
+- 540p/24 fps GUI regression: main window single pass at 326×709; OBS window
+  two passes at 442×960; 24.00 fps at frame 300 and 23.85 fps at frame 600,
+  with no D3D11 resource errors.
 
-## 关键修复
+## Key fixes
 
-1. `MediaFoundationH264Decoder::decode` 返回所有即时可用的 MFT 输出，不能只保留最后一帧。
-2. 压缩 H.264 输入严格 FIFO，已解码画面采用低延迟 mailbox；只有已完整解码的陈旧
-   画面可被跳过，不能任意丢弃压缩 P 帧。
-3. 捕获时 GUI 只读取 capture status，不再枚举 Apple/USB/libusb 设备。
-4. 热路径日志采样，后台线程约每 200 ms flush；GUI 折叠日志面板时停止文件轮询。
-5. CPU fallback 按 NV12 allocated height 计算 UV offset。
-6. Swapchain 通过 `IDXGIDevice1::SetMaximumFrameLatency(1)` 限制排队。曾尝试的
-   frame-latency waitable handle 在 WPF `HwndHost` 子窗口上实测约 78 ms 才唤醒，已移除。
+1. `MediaFoundationH264Decoder::decode` returns every MFT output available at
+   once rather than only the last frame.
+2. Compressed H.264 input is strictly FIFO, while decoded pictures use a
+   low-latency mailbox; only stale, fully decoded pictures may be skipped, never
+   arbitrary compressed P frames.
+3. During capture the GUI only reads the capture status and no longer
+   enumerates Apple/USB/libusb devices.
+4. Hot-path logging is sampled and flushed by a background thread about every
+   200 ms; the GUI stops polling the log file while its log panel is collapsed.
+5. The CPU fallback computes the UV offset from the NV12 allocated height.
+6. The swapchain limits queuing with
+   `IDXGIDevice1::SetMaximumFrameLatency(1)`. A frame-latency waitable handle
+   was tried, but on a WPF `HwndHost` child window it was measured to wake
+   after about 78 ms, so it was removed.
 
-## 下一阶段：真正零拷贝硬解
+## Next stage: true zero-copy hardware decoding
 
-当前 D3D11 renderer 已移除 WPF 瓶颈，但 Media Foundation 仍输出系统内存 NV12。
-最终路径应让 decoder、VideoProcessor 和 swapchain 共用一个 D3D11 device：
+The current D3D11 renderer removed the WPF bottleneck, but Media Foundation
+still outputs NV12 in system memory. The final path should have the decoder,
+VideoProcessor and swapchain share one D3D11 device:
 
 ```text
 MFT_MESSAGE_SET_D3D_MANAGER
@@ -80,9 +101,13 @@ MFT_MESSAGE_SET_D3D_MANAGER
   -> flip-model HWND swapchain
 ```
 
-该路径不得调用 `ConvertToContiguousBuffer`、`Lock`、`nv12.assign` 或 `Marshal.Copy`。
+That path must not call `ConvertToContiguousBuffer`, `Lock`, `nv12.assign` or
+`Marshal.Copy`.
 
-## 参考
+The Linux counterpart, Vulkan Video decoding sampled directly by libplacebo, is
+described in [LINUX_VULKAN_VIDEO.md](LINUX_VULKAN_VIDEO.md).
+
+## References
 
 - [quicktime_video_hack GStreamer adapter](https://github.com/danielpaulus/quicktime_video_hack/blob/main/screencapture/gstadapter/gst_adapter.go#L222)
 - [quicktime_video_hack macOS hardware pipeline](https://github.com/danielpaulus/quicktime_video_hack/blob/main/screencapture/gstadapter/gst_pipeline_builder_mac.go#L15)

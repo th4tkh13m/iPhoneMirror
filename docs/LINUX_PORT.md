@@ -1,177 +1,227 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 
-# Linux 适配（fork 修改说明）
+# Linux port (fork modification notes)
 
-本文件是本 fork 相对上游 iPhoneMirror 的**修改声明与状态记录**，用于满足 GNU GPL
-v3.0 §5(a) 对修改版的标注要求，并作为适配工作的唯一进度真源。
+This file is this fork's **statement of modifications and status record**
+relative to upstream iPhoneMirror. It meets the GNU GPL v3.0 §5(a) requirement
+to mark a modified version, and it is the single source of truth for the
+port's progress.
 
-## 派生信息
+> [!NOTE]
+> **Current state (2026-12).** The port is usable. The Qt app in `src/LinuxApp`
+> mirrors over USB and Wi-Fi and controls the device through the developer
+> services or as a Bluetooth keyboard and mouse. CI publishes a portable build
+> for every push to `linux-port`. For building, installing and using it, see
+> [LINUX_APP.md](LINUX_APP.md). The sections below are the engineering log in
+> the order the work happened. Plans in them (an Avalonia GUI, UxPlay, the
+> `src/LinuxShell` prototype) were superseded by the Qt app, as the
+> [final sections](#qt-app-and-later-work) record.
 
-| 项目 | 值 |
+## Fork information
+
+| Item | Value |
 |---|---|
-| 上游项目 | <https://github.com/RayrenSX/iPhoneMirror> |
-| 上游许可 | GNU GPL v3.0 only（不变） |
-| 派生基点 commit | `3090cafd2edf46834123193473cc3a70561e4aec` |
-| 派生基点版本 | 上游 v1.8.1（2026-08-30） |
-| 本 fork 修改起始 | 2026-09-04，持续进行 |
-| 本 fork 新增代码许可 | GPL-3.0-only（与上游一致） |
+| Upstream project | <https://github.com/RayrenSX/iPhoneMirror> |
+| Upstream license | GNU GPL v3.0 only (unchanged) |
+| Fork base commit | `3090cafd2edf46834123193473cc3a70561e4aec` |
+| Fork base version | upstream v1.8.1 (2026-08-30) |
+| Fork changes began | 2026-09-04, ongoing |
+| License of code added in this fork | GPL-3.0-only (same as upstream) |
 
-上游作者与本 fork 无关联。本 fork 的问题不应提交到上游仓库。
+The upstream author is not affiliated with this fork. Do not file this fork's
+issues in the upstream repository.
 
-## 适配目标与架构决定
+## Port goals and architecture decisions
 
-适配范围是把 Windows 专有子系统替换为 Linux 原生方案，**不改变协议层与策略层行为**。
-已确定的技术路线：
+The scope is to replace the Windows-specific subsystems with native Linux
+equivalents, **without changing the behavior of the protocol and policy layers**.
+The technical route decided at the start:
 
-| 子系统 | 上游（Windows） | 本 fork（Linux） |
+| Subsystem | Upstream (Windows) | This fork (Linux) |
 |---|---|---|
-| 仓库策略 | — | 同树跨平台，Windows 构建保持可编译 |
-| GUI | WPF / .NET 10 | Avalonia（X11 后端 + Vulkan 渲染模式），复用既有 Services/ViewModels/本地化 |
-| 渲染 | D3D11 + DirectComposition | libplacebo（Vulkan 后端）+ Avalonia `CompositionDrawingSurface` |
-| 音频 | WASAPI | PipeWire 原生 |
-| 视频解码 | Media Foundation | FFmpeg（VAAPI / 软解） |
-| USB 采集 | libusb-win32 内核过滤驱动 + libusb-1.0 | libusb-1.0 + 自有 usbmux 客户端（AF_UNIX） |
-| 设备发现 | SetupAPI / cfgmgr32 | libudev / sysfs |
-| 驱动安装 | `iPhoneMirror.Driver.exe` | 不需要；改为 udev 规则 + 文档 |
-| AirPlay 引擎 | vendored `airplay2dll.dll`（AirPlayServer v1.1.2） | UxPlay `lib/`（GPL-3.0，源码构建） |
-| DNS-SD | 自有 `DnsSdShim.cpp` | Avahi 的 `libdns_sd` 兼容层 |
-| 虚拟摄像头 | Media Foundation | 延后（v4l2loopback / PipeWire） |
+| Repository strategy | — | One cross-platform tree; the Windows build keeps compiling |
+| GUI | WPF / .NET 10 | Avalonia (X11 backend + Vulkan rendering), reusing the existing Services/ViewModels/localization |
+| Rendering | D3D11 + DirectComposition | libplacebo (Vulkan backend) + Avalonia `CompositionDrawingSurface` |
+| Audio | WASAPI | Native PipeWire |
+| Video decoding | Media Foundation | FFmpeg (VAAPI / software) |
+| USB capture | libusb-win32 kernel filter driver + libusb-1.0 | libusb-1.0 + our own usbmux client (AF_UNIX) |
+| Device discovery | SetupAPI / cfgmgr32 | libudev / sysfs |
+| Driver installation | `iPhoneMirror.Driver.exe` | Not needed; a udev rule and documentation instead |
+| AirPlay engine | vendored `airplay2dll.dll` (AirPlayServer v1.1.2) | UxPlay `lib/` (GPL-3.0, built from source) |
+| DNS-SD | our own `DnsSdShim.cpp` | Avahi's `libdns_sd` compatibility layer |
+| Virtual camera | Media Foundation | Deferred (v4l2loopback / PipeWire) |
 
-同树跨平台的硬规则：**对上游既有文件只允许做接口抽取，不允许夹带行为变更。**
-Linux 后端一律以新增文件实现。
+(The GUI ended up as a Qt Quick app rather than Avalonia, and wireless mirroring
+uses the device's developer connection rather than UxPlay; see the final
+sections.)
 
-## 状态
+The hard rule of the shared tree: **existing upstream files may only have
+interfaces extracted from them, never smuggled behavior changes.** Linux
+backends are always new files.
 
-图例：`[ ]` 未开始 · `[~]` 进行中 · `[x]` 完成 · `[!]` 受阻
+## Status
 
-| 阶段 | 内容 | 状态 |
+Legend: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked
+
+| Phase | Content | Status |
 |---|---|---|
-| P0 | fork 声明、许可合规、SPDX 基线 | `[x]` |
-| P1 | CMake 跨平台化；可移植模块在 Linux 编过并通过测试 | `[x]` |
-| P1-WP1 | 纯机械抽取：`VideoFormats.h`/`VideoFrameCopy.cpp`、`PcmBufferPolicy.{h,cpp}`、`Text/Utf`、`Socket` 跨平台 + AF_UNIX、`QtUsbTransport` 裁剪 | `[x]` |
-| P1-S1 | spike：libusb 只读枚举 + 读隐藏配置描述符 | `[x]` |
-| P1-S2 | spike：AF_UNIX usbmux `ListDevices` | `[x]` |
-| P1-S3 | spike：Avalonia 嵌入原生 surface | `[x]` |
-| P1-S4 | spike：解码 → dmabuf → libplacebo 出画并测延迟 | `[x]` |
-| P2 | `CaptureSession.cpp` 抽缝共享（方案 X；`wchar_t` 保留，`ApiVersion` 保持 18） | `[x]` |
-| P3-WP3 | `LinuxCoreApi.cpp` + `LinuxDeviceManager` + `LinuxEnvironmentProbe` + udev 规则 | `[x]` |
-| P3-WP4 | 重枚举恢复策略 + libudev 监视器 + 无头采集工具（USB 半边真机通过） | `[x]` |
-| P3 | Linux USB 采集出画（**已通过**：真机 849 帧视频 + 1164 个音频包落盘） | `[x]` |
-| P5-WP6d | `im_start_capture` 接上共享 `CaptureSession`，真机画面进 Avalonia 窗口 | `[x]` |
-| P4 | FFmpeg 解码 / libplacebo 渲染 / PipeWire 音频 | `[~]` |
-| P4-WP5A | `LinuxFFmpegVideoDecoder`：libavcodec 解码 + libswscale 转 NV12/P010 | `[x]` |
-| P4-WP5B | `LinuxPipeWireAudioRenderer`：PipeWire 播放，队列策略与 WASAPI 共享 | `[x]` |
-| P4-WP5C | VAAPI 硬件解码，失败一律退回软解；与软解逐位相同 | `[x]` |
-| P4-WP5D1 | `LinuxPlaceboRenderer`：NV12/P010 → libplacebo → RGBA，与 CPU 色彩数学一致 | `[x]` |
-| P4-WP5D2 | 导出内存 FD + 双向 Vulkan 信号量（Avalonia 导入端属 WP6） | `[x]` |
-| P5-WP6a | 预览 C ABI（`LinuxPreviewApi.h`，5 个导出，ABI 尺寸自校验） | `[x]` |
-| P5-WP6b | Avalonia 最小外壳：导入 + 上屏 + 动画全部通过（放的是文件，未接设备） | `[x]` |
-| P5 | Avalonia GUI（P5a 最小外壳进 M1，P5b 全量对齐随后） | `[~]` |
-| P6 | UxPlay 引擎无线接收 | `[ ]` |
-| P7 | 打包、CI、文档 | `[ ]` |
+| P0 | Fork statement, license compliance, SPDX baseline | `[x]` |
+| P1 | Cross-platform CMake; portable modules build and pass tests on Linux | `[x]` |
+| P1-WP1 | Purely mechanical extraction: `VideoFormats.h`/`VideoFrameCopy.cpp`, `PcmBufferPolicy.{h,cpp}`, `Text/Utf`, cross-platform `Socket` + AF_UNIX, trimmed `QtUsbTransport` | `[x]` |
+| P1-S1 | Spike: read-only libusb enumeration + reading the hidden configuration descriptor | `[x]` |
+| P1-S2 | Spike: AF_UNIX usbmux `ListDevices` | `[x]` |
+| P1-S3 | Spike: native surface embedded in Avalonia | `[x]` |
+| P1-S4 | Spike: decode → dmabuf → libplacebo on screen, with latency measured | `[x]` |
+| P2 | Seams in `CaptureSession.cpp` so it is shared (option X; `wchar_t` kept, `ApiVersion` stays 18) | `[x]` |
+| P3-WP3 | `LinuxCoreApi.cpp` + `LinuxDeviceManager` + `LinuxEnvironmentProbe` + udev rule | `[x]` |
+| P3-WP4 | Re-enumeration recovery policy + libudev monitor + headless capture tool (USB half passed on a real device) | `[x]` |
+| P3 | Linux USB capture produces a picture (**passed**: 849 video frames + 1164 audio packets written from a real device) | `[x]` |
+| P5-WP6d | `im_start_capture` wired to the shared `CaptureSession`; the real device's picture in the Avalonia window | `[x]` |
+| P4 | FFmpeg decoding / libplacebo rendering / PipeWire audio | `[x]` |
+| P4-WP5A | `LinuxFFmpegVideoDecoder`: libavcodec decoding + libswscale conversion to NV12/P010 | `[x]` |
+| P4-WP5B | `LinuxPipeWireAudioRenderer`: PipeWire playback, queue policy shared with WASAPI | `[x]` |
+| P4-WP5C | VAAPI hardware decoding, always falling back to software on failure; bit-identical to software | `[x]` |
+| P4-WP5D1 | `LinuxPlaceboRenderer`: NV12/P010 → libplacebo → RGBA, matching the CPU color math | `[x]` |
+| P4-WP5D2 | Exported memory FD + two-way Vulkan semaphores (the Avalonia import side belongs to WP6) | `[x]` |
+| P5-WP6a | Preview C ABI (`LinuxPreviewApi.h`, 5 exports, self-checking ABI sizes) | `[x]` |
+| P5-WP6b | Minimal Avalonia shell: import + on screen + animation all pass (shows a file, no device) | `[x]` |
+| P5 | GUI (done as the Qt app in `src/LinuxApp` instead of a full Avalonia port) | `[x]` |
+| P6 | Wireless mirroring (done over the device's developer connection instead of UxPlay) | `[x]` |
+| P7 | Packaging, CI, documentation (portable build, release workflow, LINUX_APP.md) | `[x]` |
 
-CI 现状（2026-09-05）：`linux-build.yml`（GCC/Clang 双矩阵）与 `windows-build.yml`
-在 fork 上均已通过——`windows-2025-vs2026` 是 GitHub 托管镜像 label（VS 2026 +
-CMake 4.4.2），不是自托管机。
+CI status (2026-09-05): `linux-build.yml` (GCC/Clang matrix) and
+`windows-build.yml` both pass on the fork. `windows-2025-vs2026` is a
+GitHub-hosted image label (VS 2026 + CMake 4.4.2), not a self-hosted machine.
 
-WP1 抽取（零行为变更，Windows CI 复验）：`MediaFoundationDecoder` 里的平台中性
-面（枚举、`DecodedFrame`、缓冲/letterbox/色彩数学）拆为 `Media/VideoFormats.h`
-+ `Media/VideoFrameCopy.cpp`；`materialize_gpu_frame`（D3D11）与
-`classify_dxva_mode`（DXVA 常量）留在 Windows 翻译单元。WASAPI 的环形缓冲与
-队列阈值策略拆为 `Audio/PcmBufferPolicy.{h,cpp}`（PipeWire 将复用）。新增
-`Text/Utf`（Windows 走 WinAPI，Linux 手写 UTF-8↔UTF-32，含单测 `UtfTests`）。
-`Transport/Socket` 跨平台化并新增 `connect_unix`（AF_UNIX usbmuxd 用）；
-`QtUsbTransport` 的 UsbDk 探测包 `#ifdef`，Linux 走系统 libusb-1.0。
+WP1 extraction (zero behavior change, rechecked by Windows CI): the
+platform-neutral parts of `MediaFoundationDecoder` (enums, `DecodedFrame`,
+buffering/letterbox/color math) were split into `Media/VideoFormats.h` +
+`Media/VideoFrameCopy.cpp`; `materialize_gpu_frame` (D3D11) and
+`classify_dxva_mode` (DXVA constants) stay in the Windows translation unit. The
+WASAPI ring buffer and queue threshold policy were split into
+`Audio/PcmBufferPolicy.{h,cpp}` (PipeWire reuses it). New `Text/Utf` (WinAPI on
+Windows, hand-written UTF-8↔UTF-32 on Linux, with the `UtfTests` unit test).
+`Transport/Socket` became cross-platform and gained `connect_unix` (for the
+AF_UNIX usbmuxd socket); `QtUsbTransport`'s UsbDk probe is wrapped in `#ifdef`,
+and Linux uses the system libusb-1.0.
 
-P2 共享 `CaptureSession.cpp`（方案 X，2402 行的握手状态机、看门狗、防护内容
-检测、解码器切换与视频队列预算现在两平台共用一份）：
+P2 shares `CaptureSession.cpp` (option X: the 2402-line handshake state machine,
+watchdog, protected-content detection, decoder switching and video queue budget
+are now one copy used by both platforms):
 
-- 媒体后端改走接缝 `Media/IVideoDecoder.h` 与 `Audio/IAudioRenderer.h`，由
-  `Media/ActiveVideoDecoder.h` 的工厂按平台构造。Windows 是 Media Foundation
-  与 WASAPI；Linux 现在是 `Media/LinuxFFmpegVideoDecoder.cpp` 与
-  `Audio/LinuxPipeWireAudioRenderer.cpp`，平台选择留在
-  `Media/LinuxMediaBackends.cpp`（WP5 之前它叫 `LinuxMediaStubs.cpp`，装的是会抛
-  "not implemented yet" 的桩）。
-- libusb0/UsbDk 后端、`LibUsb0RestoreLease`、`restore_libusb0_configuration`
-  与 PnP 观察全部包在 `#ifdef _WIN32` 内。`UsbBackend` 枚举保留三个取值，
-  后端亲和性记账与诊断因此仍是一份代码，Linux 只会选到 `LibUsb1`。
-- usbmux 端点访问抽象成 `for_each_usbmux_endpoint`：Windows 探测 loopback
-  27015/37015，Linux 连 `/var/run/usbmuxd`。
-- `Logging` 跨平台化：`getrandom`/`getpid`/`getenv`/`localtime_r`，SHA-256 由
-  BCrypt 换成 libcrypto（**仅用于日志里匿名化设备序列号**，salt 每进程随机）。
-- `apple_usb_serial_equal` 与序列号归一化从 libusb0 后端抽到
-  `Transport/AppleUsbSerial.{h,cpp}`。
-- Apple USB 设备状态查询在 Linux 由 `Device/LinuxAppleUsbDiscovery.cpp` 回答：
-  过滤驱动安全性是**真实结论 Safe**（Linux 路径上根本没有过滤驱动），
-  `is_apple_usb_parent_present` 走 libusb 枚举。其余 PnP 接口状态查询没有
-  Linux 对应物，只被 Windows 分支调用。
+- Media backends go through the seams `Media/IVideoDecoder.h` and
+  `Audio/IAudioRenderer.h`, constructed per platform by the factory in
+  `Media/ActiveVideoDecoder.h`. Windows uses Media Foundation and WASAPI; Linux
+  now uses `Media/LinuxFFmpegVideoDecoder.cpp` and
+  `Audio/LinuxPipeWireAudioRenderer.cpp`, with the platform choice kept in
+  `Media/LinuxMediaBackends.cpp` (before WP5 it was called
+  `LinuxMediaStubs.cpp` and held stubs that threw "not implemented yet").
+- The libusb0/UsbDk backend, `LibUsb0RestoreLease`,
+  `restore_libusb0_configuration` and PnP observation are all inside
+  `#ifdef _WIN32`. The `UsbBackend` enum keeps its three values, so backend
+  affinity bookkeeping and diagnostics remain one piece of code; Linux only
+  ever picks `LibUsb1`.
+- usbmux endpoint access is abstracted as `for_each_usbmux_endpoint`: Windows
+  probes loopback 27015/37015, Linux connects to `/var/run/usbmuxd`.
+- `Logging` became cross-platform: `getrandom`/`getpid`/`getenv`/`localtime_r`,
+  and SHA-256 moved from BCrypt to libcrypto (**used only to anonymize device
+  serials in the log**; the salt is random per process).
+- `apple_usb_serial_equal` and serial normalization were extracted from the
+  libusb0 backend into `Transport/AppleUsbSerial.{h,cpp}`.
+- On Linux, Apple USB device state queries are answered by
+  `Device/LinuxAppleUsbDiscovery.cpp`: filter driver safety is a **genuine
+  Safe** (there is no filter driver on the Linux path at all), and
+  `is_apple_usb_parent_present` uses libusb enumeration. The remaining PnP
+  interface state queries have no Linux counterpart and are only called from
+  Windows branches.
 
-Linux 侧新增系统依赖：`libusb-1.0`、`libcrypto`（`pkg-config` 解析，CI 装
-`libusb-1.0-0-dev libssl-dev pkg-config`）。
+New Linux system dependencies: `libusb-1.0`, `libcrypto` (resolved through
+`pkg-config`; CI installs `libusb-1.0-0-dev libssl-dev pkg-config`).
 
-WP3 Linux C ABI 与环境探测：
+WP3, the Linux C ABI and environment probing:
 
-- `src/LinuxCoreApi.cpp` 实现 `CoreApi.h` 的全部 60 个导出。**真实实现**：
-  `im_initialize`/`im_shutdown`/`im_api_version`/`im_log_message`/
-  `im_last_error`/`im_get_environment`/`im_refresh_devices(_ex)`。其余导出返回
-  明确失败并在错误串里点名负责的 WP，**任何导出都不会在没做事的情况下返回 Ok**
-  ——否则调用方会拿着 Ok 一直等帧。
-- `Device/LinuxEnvironmentProbe.{h,cpp}` 回答 Linux 特有的两个问题：usbmuxd
-  状态与 Apple USB 设备节点权限。usbmuxd 区分**未安装**、**已安装但未运行**
-  （由 udev 在插入设备时拉起，无设备时这是正常状态，不是故障）、**套接字存在
-  但拒连**、**已连接**四态。设备节点权限用 libusb 打开尝试判定，
-  `LIBUSB_ERROR_ACCESS` 正是需要区分出来的那种失败。
-- `Device/LinuxDeviceManager.cpp` 填 `EnvironmentRecord`/`DeviceRecord`：
-  `apple_mobile_device_service_*` 映射为 usbmuxd，`capture_usbmux` 恒为 false
-  （Linux 只有一个 usbmuxd），`usbdk_backend` 报「已知且不可用」。设备枚举合并
-  AF_UNIX usbmux 与 libusb 两个来源——设备可能在 USB 上可见而 usbmuxd 未认领，
-  那正是隐藏采集配置留下的状态。
-- `tools/linux/70-iphonemirror.rules`：靠 `TAG+="uaccess"` 让 systemd 给活动
-  本地会话的用户加 ACL，**不改 OWNER、不动 `bConfigurationValue`、不启停服务**，
-  也不需要 `usermod` 或重新登录。规则号在 usbmuxd 的 39- 之后。无头/SSH 会话
-  没有活动 seat，`uaccess` 不覆盖，注释里给了改用组的写法。
-- 验收工具 `iPhoneMirror.Linux.EnvironmentReport`（只读、不需要设备）：
+- `src/LinuxCoreApi.cpp` implements all 60 exports of `CoreApi.h`. **Real
+  implementations** at that point: `im_initialize`/`im_shutdown`/
+  `im_api_version`/`im_log_message`/`im_last_error`/`im_get_environment`/
+  `im_refresh_devices(_ex)`. The other exports returned an explicit failure
+  naming the responsible WP in the error string; **no export ever returns Ok
+  without having done its work**, or a caller would hold an Ok and wait for
+  frames forever.
+- `Device/LinuxEnvironmentProbe.{h,cpp}` answers the two Linux-specific
+  questions: usbmuxd state and permission on the Apple USB device node.
+  usbmuxd has four states: **not installed**; **installed but not running**
+  (udev starts it when a device is plugged in, so with no device this is
+  normal, not a fault); **socket present but refusing connections**; and
+  **connected**. Device node permission is judged by attempting a libusb open;
+  `LIBUSB_ERROR_ACCESS` is exactly the failure that has to be told apart.
+- `Device/LinuxDeviceManager.cpp` fills `EnvironmentRecord`/`DeviceRecord`:
+  `apple_mobile_device_service_*` maps to usbmuxd, `capture_usbmux` is always
+  false (Linux has only one usbmuxd), and `usbdk_backend` reports "known and
+  unavailable". Device enumeration merges two sources, AF_UNIX usbmux and
+  libusb: a device can be visible on USB but not claimed by usbmuxd, which is
+  exactly the state the hidden capture configuration leaves behind.
+- `tools/linux/70-iphonemirror.rules`: relies on `TAG+="uaccess"` so systemd
+  adds an ACL for the user of the active local session. It **does not change
+  OWNER, does not touch `bConfigurationValue`, and does not start or stop
+  services**, and needs neither `usermod` nor a new login. Its number comes
+  after usbmuxd's 39-. Headless/SSH sessions have no active seat, so `uaccess`
+  does not cover them; a comment shows how to use a group instead.
+- The acceptance tool `iPhoneMirror.Linux.EnvironmentReport` (read-only, needs
+  no device):
 
 ```sh
 LD_LIBRARY_PATH=build/linux/src/Core \
   ./build/linux/src/Core/iPhoneMirror.Linux.EnvironmentReport
 ```
 
-本机实测（2026-09-05，未接设备）：安装 udev 规则前诊断以「有线采集尚不可用」
-结尾，`install` + `udevadm control --reload-rules` 之后该结论消失，
-`im_start_capture` 稳定返回 `-7` 并说明由 WP4/WP5 负责。`uaccess` 的 ACL 是否
-真的落到 `/dev/bus/usb` 节点上**未验证**，要等 WP4 的真机闸门。
+Measured on this machine (2026-09-05, no device attached): before the udev rule
+was installed, the diagnosis ended with "wired capture is not available yet";
+after `install` + `udevadm control --reload-rules` that conclusion went away,
+and `im_start_capture` steadily returned `-7`, stating that WP4/WP5 were
+responsible. Whether the `uaccess` ACL really lands on the `/dev/bus/usb` node
+was **not verified** until WP4's real-device gate.
 
-### WP4：重枚举恢复（**已真机验证**）
+### WP4: re-enumeration recovery (**verified on a real device**)
 
-这是 §4.1 那条最高风险约束的对策。Windows 不需要它：AppleUsbFilter 会保留
-0x52 选中的配置。
+This is the countermeasure for the highest-risk constraint in §4.1. Windows does
+not need it: AppleUsbFilter keeps the configuration selected by 0x52.
 
-**这里有一条对交接文档的事实更正。** 交接文档写的是「usbmuxd 的
-`39-usbmuxd.rules` 含 `ACTION=="add", ATTR{bConfigurationValue}="0"`，所以 udev 把
-活动配置写回 0」。实测**不是这样**：我们丢配置时被写成的值是 **4**（设备的普通
-最高配置），而且把 usbmuxd stop 掉之后配置 5 能无限期留住。**真正的竞争者是
-usbmuxd 守护进程本身，不是那条 udev 规则。** 所以对策不是「跟 udev 抢」，而是
-「在 usbmuxd 还没 claim 之前把 claim 做完」，见下面的 14 ms 时序。
+**A factual correction to the handover document.** The handover document said
+"usbmuxd's `39-usbmuxd.rules` contains `ACTION=="add",
+ATTR{bConfigurationValue}="0"`, so udev writes the active configuration back to
+0". Measurement shows **that is not what happens**: when we lose the
+configuration, the value written is **4** (the device's normal highest
+configuration), and with usbmuxd stopped, configuration 5 stays indefinitely.
+**The real competitor is the usbmuxd daemon itself, not that udev rule.** So the
+countermeasure is not "race udev" but "finish the claim before usbmuxd claims";
+see the 14 ms timing below.
 
-- `Capture/UsbReenumerationPolicy.h`：纯状态机，把重发次数限死在 5 次，并
-  **统计配置被覆盖的次数**。`StableSamplesBeforeClaim = 1`——**这里也改过**：原本
-  要求连续两次采样都看到 QuickTime 配置才允许 claim，实测那一次等待就足以输掉
-  竞争，所以看到一次就必须立刻 claim。单测 `UsbReenumerationPolicyTests` 覆盖了
-  分类优先级、覆盖计数、预算耗尽后不谎报成功。
-- `Device/LinuxUdevMonitor.{h,cpp}`：libudev netlink 监听。轮询 libusb 只能回答
-  「设备在不在」，答不了「它刚刚重新出现」，而后者才是要抓的那个边沿。
-  `bConfigurationValue` 从 sysfs 读，**不需要打开设备**，所以在 udev 还没授权
-  节点的窗口里也读得到。用 devpath 末段（端口链）作为跨重枚举的稳定身份——地址
-  和 product id 都会变。
-- `Transport/LinuxUsbConfiguration.{h,cpp}`：Linux 专用的 SET_CONFIGURATION 与
-  `ClaimedQuickTimeInterface`。`LIBUSB_ERROR_BUSY` 表示 usbmuxd 还占着接口，
-  是预期竞争而非故障。
-- `tools/LinuxHeadlessCapture.cpp`（`-DIPHONEMIRROR_BUILD_DANGEROUS_USB_TOOLS=ON`
-  才构建）：跑完整链路并把裸流写盘——**不解码、不渲染、不开窗**。这样 USB 半边
-  可以独立验证，不必等 FFmpeg 解码器；一个能被任意播放器打开的文件也比预览窗口
-  更硬的证据。视频写 Annex-B（含参数集，否则裸 dump 会丢），音频写 RIFF/WAVE。
-  每条退出路径都发 HPA0/HPD0 停止控制并请求恢复普通配置。
+- `Capture/UsbReenumerationPolicy.h`: a pure state machine that caps resends at
+  5 and **counts how often the configuration was overwritten**.
+  `StableSamplesBeforeClaim = 1`. **This was changed too**: originally two
+  consecutive samples had to show the QuickTime configuration before claiming,
+  but measurement showed that one wait is enough to lose the race, so the claim
+  must happen as soon as the configuration is seen once. The unit test
+  `UsbReenumerationPolicyTests` covers classification priority, overwrite
+  counting, and not falsely reporting success once the budget is exhausted.
+- `Device/LinuxUdevMonitor.{h,cpp}`: a libudev netlink listener. Polling libusb
+  can only answer "is the device there", not "did it just reappear", and the
+  latter is the edge we need to catch. `bConfigurationValue` is read from sysfs
+  **without opening the device**, so it can be read even in the window before
+  udev has granted access to the node. The last component of the devpath (the
+  port chain) serves as an identity that is stable across re-enumeration;
+  address and product id both change.
+- `Transport/LinuxUsbConfiguration.{h,cpp}`: Linux-only SET_CONFIGURATION and
+  `ClaimedQuickTimeInterface`. `LIBUSB_ERROR_BUSY` means usbmuxd still holds the
+  interface: an expected race, not a fault.
+- `tools/LinuxHeadlessCapture.cpp` (built only with
+  `-DIPHONEMIRROR_BUILD_DANGEROUS_USB_TOOLS=ON`): runs the whole chain and writes
+  the raw streams to disk, **with no decoding, no rendering and no window**. That
+  way the USB half can be verified on its own without waiting for the FFmpeg
+  decoder, and a file any player can open is harder evidence than a preview
+  window. Video is written as Annex-B (with parameter sets, which a raw dump
+  would otherwise lose) and audio as RIFF/WAVE. Every exit path sends the
+  HPA0/HPD0 stop control and requests the normal configuration back.
 
 ```sh
 cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Debug \
@@ -181,79 +231,92 @@ cmake --build build/linux
     --serial <udid> --seconds 15 --verbose
 ```
 
-**已验证项**（详见下面的真机实测各节）：`uaccess` ACL 确实落到 `/dev/bus/usb`
-节点；`0x52 wIndex=2` 确实重枚举并追加采集配置；重发 SET_CONFIGURATION + 原子
-claim 能拿住配置；usbmuxd 确实会抢设备且抢不到就彻底放弃；握手状态机在
-iOS 27 Beta 4 上能推进过 `WaitingForPing`。
+**Verified** (see the real-device sections below): the `uaccess` ACL really
+lands on the `/dev/bus/usb` node; `0x52 wIndex=2` really re-enumerates and adds
+the capture configuration; resending SET_CONFIGURATION plus an atomic claim
+holds the configuration; usbmuxd really does grab the device, and gives up
+completely if it cannot; and the handshake state machine gets past
+`WaitingForPing` on iOS 27 Beta 4.
 
-**仍未验证**：bulk OUT 写为什么恒超时。
+**Not yet verified** at that point: why bulk OUT writes always time out.
 
-### WP4 真机实测（2026-09-05，iPad Air M3 / iPadOS 27 Beta 4）
+### WP4 real-device measurements (2026-09-05, iPad Air M3 / iPadOS 27 Beta 4)
 
-设备：`05ac:12ab`，udid `00008122-000161993C98401C`，端口 `3-2`。
+Device: `05ac:12ab`, udid `00008122-000161993C98401C`, port `3-2`.
 
-**已验证通过**：
+**Verified**:
 
-| 项 | 结论 |
+| Item | Result |
 |---|---|
-| `uaccess` ACL | **有效**。`/dev/bus/usb/003/032` 属主是 `usbmux:root`，但 ACL 含 `user:furruka:rw-`，正是 `TAG+="uaccess"` 的产物 |
-| usbmuxd 由 udev 拉起 | **成立**。接入后 `usbmuxd.service` 自动从 inactive 变为运行 |
-| S1 真机（libusb 枚举） | **通过**，`apple usb devices: 1` |
-| S2 真机（AF_UNIX usbmux ListDevices） | **通过**，本项目自带的 `Plist.cpp` 解出 udid |
-| 0x52 `wIndex=2` | **有效**。设备重枚举后 `bNumConfigurations` 从 4 变 5，新增配置 5 = `PTP + Apple Mobile Device + Valeria` |
-| `expected_quicktime_configuration = highest + 1` | **猜对了**，就是 5 |
-| QuickTime 端点 | 描述符与端点都取到：config=5 interface=2 alt=0 in=0x84 out=0x03，512 字节 |
+| `uaccess` ACL | **Works**. `/dev/bus/usb/003/032` is owned by `usbmux:root`, but its ACL contains `user:furruka:rw-`, which is exactly what `TAG+="uaccess"` produces |
+| usbmuxd started by udev | **True**. After plugging in, `usbmuxd.service` went from inactive to running by itself |
+| S1 on a real device (libusb enumeration) | **Passed**, `apple usb devices: 1` |
+| S2 on a real device (AF_UNIX usbmux ListDevices) | **Passed**; the project's own `Plist.cpp` decoded the udid |
+| 0x52 `wIndex=2` | **Works**. After the device re-enumerated, `bNumConfigurations` went from 4 to 5; the new configuration 5 = `PTP + Apple Mobile Device + Valeria` |
+| `expected_quicktime_configuration = highest + 1` | **Guessed right**: it is 5 |
+| QuickTime endpoints | Descriptors and endpoints obtained: config=5 interface=2 alt=0 in=0x84 out=0x03, 512 bytes |
 
-**根因更正：拦路的是 usbmuxd，不是 udev。**
+**Root cause correction: what stands in the way is usbmuxd, not udev.**
 
-原假设 §4.1 说 udev 会把 `bConfigurationValue` 写回 **0**。规则文本确实含
-`ATTR{bConfigurationValue}="0"`，`PRODUCT=5ac/12ab/1503` 也确实匹配
-`5ac/12[9a][0-9a-f]/*`。但实测丢配置时的值是 **4**，不是 0：
+The original assumption in §4.1 said udev writes `bConfigurationValue` back to
+**0**. The rule text does contain `ATTR{bConfigurationValue}="0"`, and
+`PRODUCT=5ac/12ab/1503` does match `5ac/12[9a][0-9a-f]/*`. But the measured value
+when the configuration was lost is **4**, not 0:
 
 ```
-14:11:16.462  cfg=5     ← 我们 SET_CONFIGURATION 成功（日志 applied=true）
-14:11:16.488  ← +26 ms，后续 set 全部 LIBUSB_ERROR_BUSY（有人已 claim 接口）
-14:11:16.703  cfg=4     ← +240 ms，配置被换回 4
+14:11:16.462  cfg=5     ← our SET_CONFIGURATION succeeded (log applied=true)
+14:11:16.488  ← +26 ms, every later set is LIBUSB_ERROR_BUSY (someone claimed the interface)
+14:11:16.703  cfg=4     ← +240 ms, the configuration is switched back to 4
 ```
 
-决定性实验：`systemctl stop usbmuxd` 后写 `bConfigurationValue=5`，值稳定保持
-8 秒以上不变；`systemctl start usbmuxd` 之后立刻又变回 4。**usbmuxd 是那个改
-配置的进程。**
+The decisive experiment: after `systemctl stop usbmuxd`, writing
+`bConfigurationValue=5` stayed unchanged for more than 8 seconds; right after
+`systemctl start usbmuxd` it went back to 4. **usbmuxd is the process that
+changes the configuration.**
 
-而且两者**本不冲突**：配置 5 同时含
-interface 1（`0xFF/0xFE` = usbmux）与 interface 2（`0xFF/0x2A` = QuickTime）。
-usbmuxd 完全可以在配置 5 里工作，它只是自己选了 4。
+And the two **need not conflict**: configuration 5 contains both interface 1
+(`0xFF/0xFE` = usbmux) and interface 2 (`0xFF/0x2A` = QuickTime). usbmuxd could
+work perfectly well in configuration 5; it just chooses 4 itself.
 
-由此得到两条硬约束：
+Two hard constraints follow:
 
-1. **usbmuxd 持有接口时无法改配置。** 每次 `libusb_set_configuration` 都是
-   `LIBUSB_ERROR_BUSY`。唯一可用窗口是设备重枚举后、usbmuxd claim 之前的
-   约 26 ms。
-2. **0x52 `wIndex=2` 只在首次生效时触发重枚举。** 配置 5 已存在后再发一次是
-   空操作（`acknowledged=yes` 但设备不脱离），所以拿不到新窗口。
+1. **The configuration cannot be changed while usbmuxd holds an interface.**
+   Every `libusb_set_configuration` returns `LIBUSB_ERROR_BUSY`. The only usable
+   window is the roughly 26 ms after the device re-enumerates and before usbmuxd
+   claims it.
+2. **0x52 `wIndex=2` only triggers re-enumeration the first time it takes
+   effect.** Sending it again once configuration 5 exists is a no-op
+   (`acknowledged=yes`, but the device does not drop off), so no new window can
+   be obtained.
 
-**仍未验证**：QuickTime 端点 claim 成功后（停掉 usbmuxd 时做到过），设备
-**一个字节都没发**（`bulk reads: with_data=0`）。可能原因未区分：屏幕锁定、
-未信任、或 usbmuxd 停止导致 iOS 没有 lockdown 会话因而拒绝启动 Valeria。
+**Not yet verified**: after the QuickTime endpoint was claimed successfully
+(achieved with usbmuxd stopped), the device **sent not a single byte**
+(`bulk reads: with_data=0`). Possible causes were not yet told apart: a locked
+screen, not trusted, or iOS refusing to start Valeria because, with usbmuxd
+stopped, there was no lockdown session.
 
-#### usbmuxd 与采集配置互斥（双向实测）
+#### usbmuxd and the capture configuration exclude each other (measured both ways)
 
-- **我们先 claim**：claim 住 config 5 的 interface 2 之后启动 usbmuxd，配置稳定
-  保持 5——已 claim 的接口确实让别人的 `set_configuration` 拿到 BUSY。但 usbmuxd
-  自己的日志是
-  `Could not set configuration 4 for device 3-33: LIBUSB_ERROR_BUSY`，
-  然后**直接放弃、不添加设备**（环境报告 `state=1` = UsbPresentNoMux）。
-- **usbmuxd 先连上**：它 `Connected to v2.0 device 1` 之后，我们的每次
-  `set_configuration` 都是 BUSY。
+- **We claim first**: after claiming interface 2 of config 5 and then starting
+  usbmuxd, the configuration stays at 5. A claimed interface really does make
+  someone else's `set_configuration` get BUSY. But usbmuxd's own log says
+  `Could not set configuration 4 for device 3-33: LIBUSB_ERROR_BUSY`,
+  and then it **gives up outright and does not add the device** (the
+  environment report shows `state=1` = UsbPresentNoMux).
+- **usbmuxd connects first**: after its `Connected to v2.0 device 1`, every one
+  of our `set_configuration` calls gets BUSY.
 
-结论：**usbmuxd 1.1.1 硬要求它自己选的配置（本机是 4），拿不到就整体退出。**
-而配置 5 里其实同时有 interface 1（`0xFF/0xFE` mux）与 interface 2
-（`0xFF/0x2A` AV），两者本可共存，只是 usbmuxd 不肯用配置 5。
+Conclusion: **usbmuxd 1.1.1 insists on the configuration it chose itself (4 on
+this machine), and drops the device entirely if it cannot get it.** Yet
+configuration 5 actually contains both interface 1 (`0xFF/0xFE` mux) and
+interface 2 (`0xFF/0x2A` AV); the two could coexist, usbmuxd just refuses to
+use configuration 5.
 
-#### 干净序列实测（usbmuxd 被 mask，无竞争）
+#### A clean sequence (usbmuxd masked, no race)
 
-拔插数据线拿到干净状态（4 个配置）后，`systemctl mask usbmuxd` 让 udev 无法拉起
-它，再跑一次完整序列：
+After replugging the cable to get a clean state (4 configurations),
+`systemctl mask usbmuxd` stopped udev from starting it, and the full sequence
+was run again:
 
 ```
 0x52 acknowledged     : yes
@@ -265,307 +328,371 @@ ping write            : failed (LIBUSB_ERROR_TIMEOUT (-7))   ×12
 bulk reads            : with_data=0 bytes=0 packets=0
 ```
 
-配置轨迹（0.12 s 采样）：
+Configuration trace (sampled every 0.12 s):
 
 ```
-14:36:38.440  numcfg=4  cfg=（空，即未配置）  ← udev 的 bConfigurationValue="0" 可观测
-14:36:40.316  numcfg=5  cfg=5                ← 我们 set 成功，此后 25 s 不变
+14:36:38.440  numcfg=4  cfg=(empty, i.e. unconfigured)  ← udev's bConfigurationValue="0" is observable
+14:36:40.316  numcfg=5  cfg=5                ← our set succeeds; unchanged for the next 25 s
 ```
 
-**所以 USB 与配置这一侧全部走通了**：0x52 生效、重枚举、抢窗口（无竞争时一次
-成功）、set_configuration 生效并稳定保持、claim 成功、端点正确。**竞争从来不是
-真正的阻塞点。**
+**So the USB and configuration side works end to end**: 0x52 takes effect, the
+device re-enumerates, we win the window (first try without a race),
+set_configuration takes effect and holds, the claim succeeds, and the endpoints
+are right. **The race was never the real blocker.**
 
-**真正的阻塞点：iOS 不服务 Valeria 端点。** bulk OUT 写恒为
-`LIBUSB_ERROR_TIMEOUT`，bulk IN 在 25 s 内零字节。屏幕已解锁、已信任（用户确认），
-usbmuxd 有无都一样。
+**The real blocker: iOS does not serve the Valeria endpoints.** Bulk OUT writes
+always return `LIBUSB_ERROR_TIMEOUT`, and bulk IN gets zero bytes in 25 s. The
+screen was unlocked and the computer trusted (confirmed by the user), with or
+without usbmuxd.
 
-参考实现的协议文档给了一条关键线索：AV 配置里那 4 个 bulk 端点是
-**「2 个用于与设备上的 usbmuxd 通信，另 2 个收发 AV 数据」**。本机上这 4 个端点
-分在两个接口（interface 1 = mux，interface 2 = AV）。据此的最强假设是：
-**iOS 只在主机同时服务同一配置里的设备端 mux 通道时才启动 Valeria。**
-Windows 上这件事由 Apple 的 usbmux 驱动在同一配置内完成；Linux 上 usbmuxd 拒绝
-使用配置 5，所以那条通道从来没有建立过——这解释了目前观察到的全部现象。
+The reference implementation's protocol notes give a key clue: of the 4 bulk
+endpoints in the AV configuration, **"2 are for talking to usbmuxd on the
+device, the other 2 send and receive AV data"**. On this device the 4 endpoints
+are split across two interfaces (interface 1 = mux, interface 2 = AV). The
+strongest hypothesis from this: **iOS only starts Valeria when the host is also
+serving the device-side mux channel in the same configuration.** On Windows,
+Apple's usbmux driver does that within the same configuration; on Linux,
+usbmuxd refuses to use configuration 5, so that channel is never set up, which
+would explain everything observed so far.
 
-以上结论均基于 **iPadOS 27 Beta 4**，未在正式版或 iPhone 上复核。
+All of the above was on **iPadOS 27 Beta 4**, not rechecked on a release build
+or an iPhone.
 
-#### iPhone 16 Pro 实测（iOS 27 Beta 4）：设备发了 PING
+#### iPhone 16 Pro measurement (iOS 27 Beta 4): the device sent a PING
 
-设备 `05ac:12a8`，udid `00008140-00046DE20111801C`。0x52 生效后新增配置 5
-`PTP + Apple Mobile Device + Valeria`，其 interface 2（`0xFF/0x2A`）端点是
-**in=0x86 / out=0x05**（iPad 上是 0x84/0x03，所以端点号必须从描述符读，不能写死）。
+Device `05ac:12a8`, udid `00008140-00046DE20111801C`. After 0x52 took effect, a
+new configuration 5 `PTP + Apple Mobile Device + Valeria` appeared; its
+interface 2 (`0xFF/0x2A`) endpoints are **in=0x86 / out=0x05** (0x84/0x03 on
+the iPad, so endpoint numbers must be read from the descriptor, not hard-coded).
 
-**关键突破**：在「0x52 → 重枚举 → set config 5 → claim」这一序列刚走完的那次运行里：
+**The breakthrough**: in the run where the sequence "0x52 → re-enumerate → set
+config 5 → claim" had just completed:
 
 ```
-handshake state       : 1        ← 从 WaitingForPing 前进
+handshake state       : 1        ← moved on from WaitingForPing
 bulk reads            : with_data=1 bytes=16 packets=1
 ```
 
-16 字节正是参考文档描述的 PING 包（magic `676E6970` = "ping"）。**设备主动发了
-PING，本项目的 QuickTime 解析器在 Linux 上解得对，协议状态机前进了。**
-iPad Air M3 从未发过 PING。
+The 16 bytes are exactly the PING packet described in the reference notes
+(magic `676E6970` = "ping"). **The device sent a PING on its own, this project's
+QuickTime parser decoded it correctly on Linux, and the protocol state machine
+moved on.** The iPad Air M3 had never sent a PING.
 
-由此确认：**iOS 只在配置切换后的一小段窗口内武装 Valeria 端点。** 配置 5 处于
-陈旧的已激活状态时，设备一个字节都不发。
+This seemed to confirm that **iOS only arms the Valeria endpoints in a short
+window after the configuration switch.** With configuration 5 in a stale,
+already-active state, the device sends nothing. (The iPad difference turned out
+to have another cause; see below.)
 
-#### 竞争窗口只有 14 ms，set 与 claim 必须原子
+#### The race window is only 14 ms, so set and claim must be atomic
 
-带 usbmuxd 运行时的精确时序：
+Exact timing with usbmuxd running:
 
 ```
-14:51:18.391  我们 set_configuration(5)     → applied=true
-14:51:18.405  我们 claim_interface(2)       → LIBUSB_ERROR_BUSY
+14:51:18.391  our set_configuration(5)     → applied=true
+14:51:18.405  our claim_interface(2)       → LIBUSB_ERROR_BUSY
 14:51:18.406  usbmuxd: Connected to v2.0 device 1
 ```
 
-那 14 ms 花在共享的 open 路径上——它枚举每个 Apple 设备并逐个打开读序列号。
-于是新增 `Transport/LinuxUsbConfiguration` 的 `ClaimedQuickTimeInterface`：
-在**同一个 handle** 上完成 open → set_configuration → 从活动配置描述符定位
-`0xFF/0x2A` 接口 → claim，中间不做任何重枚举。它自带 bulk 读写与控制请求，
-故意不建立在 `QtUsbConnection` 之上，因为后者的 open 路径正是输掉竞争的原因。
+Those 14 ms were spent in the shared open path, which enumerates every Apple
+device and opens each one to read its serial. Hence the new
+`ClaimedQuickTimeInterface` in `Transport/LinuxUsbConfiguration`: on **one
+handle** it does open → set_configuration → find the `0xFF/0x2A` interface in
+the active configuration descriptor → claim, with no re-enumeration in between.
+It has its own bulk read/write and control requests and is deliberately not
+built on `QtUsbConnection`, because that class's open path is exactly why we
+lost the race.
 
-另外 Linux 上曾一度**不发 `clear_halt`**，理由是 `CLEAR_FEATURE(ENDPOINT_HALT)`
-会重置主机侧 data toggle、对刚武装的端点可能让 OUT 管道与设备错开。**该判断已被
-参考实现推翻并撤回**，见下面的逐项对照。现在两个端点都发，`--no-clear-halt`
-保留作对照开关。
+For a while Linux also **did not send `clear_halt`**, on the grounds that
+`CLEAR_FEATURE(ENDPOINT_HALT)` resets the host-side data toggle and might put
+the OUT pipe out of step with a freshly armed endpoint. **The reference
+implementation overturned that judgment and it was withdrawn**; see the
+item-by-item comparison below. Both endpoints get it now, and `--no-clear-halt`
+remains as a comparison switch.
 
-#### 与参考实现的逐项对照（`quicktime_video_hack`）
+#### Item-by-item comparison with the reference implementation (`quicktime_video_hack`)
 
-一次离线对照，用来判断我们是不是漏了序列里的某一步。三条结论，其中两条推翻了
-我自己先前的判断。
+An offline comparison to see whether we had missed a step in the sequence.
+Three conclusions, two of which overturned my own earlier judgments.
 
-**① `0x52` 的 wLength 假设是错的，作废。** 我先前提出「参考实现传了 data 缓冲区、
-我们传 `nullptr, 0`，wLength 不同」。查了源码：参考实现两条路都是
-`response := make([]byte, 0)`——**零长度切片，wLength 也是 0，和我们完全一致**。
+**① The `0x52` wLength hypothesis was wrong and is dropped.** I had suggested
+"the reference passes a data buffer, we pass `nullptr, 0`, so wLength differs".
+The source shows both of its paths use `response := make([]byte, 0)`: **a
+zero-length slice, so wLength is 0 too, exactly like ours**.
 
 ```go
 val, err := device.Control(0x40, 0x52, 0x00, 0x02, response)  // enable
 val, err := device.Control(0x40, 0x52, 0x00, 0x00, response)  // disable
 ```
 
-**② 参考实现的 disable 是个 20 次循环**，每次之后重新选一次 usbmux 配置；enable
-只发一次。这和我们实测「disable 立刻 acknowledged，但配置要一分钟量级才消失」
-互相印证：对方是拿重试把这段延迟磨掉的。
+**② The reference's disable is a loop of 20**, reselecting the usbmux
+configuration after each one; enable is sent once. That matches our measurement
+that "disable is acknowledged immediately, but the configuration takes on the
+order of a minute to disappear": they grind that delay away with retries.
 
-**③ 参考实现对两个端点都发 `CLEAR_FEATURE(ENDPOINT_HALT)`**，而且这是它开始
-streaming 之前**唯一**的控制传输：
+**③ The reference sends `CLEAR_FEATURE(ENDPOINT_HALT)` to both endpoints**, and
+it is the **only** control transfer before it starts streaming:
 
 ```go
 usbDevice.Control(0x02, 0x01, 0, uint16(inboundBulkEndpointAddress), make([]byte, 0))
-// 出向端点同样一次
+// and once for the outbound endpoint
 ```
 
-`0x02` = host→device / standard / **endpoint recipient**，正是 `libusb_clear_halt`
-发的那条请求。
+`0x02` = host→device / standard / **endpoint recipient**, exactly the request
+`libusb_clear_halt` sends.
 
-**这条推翻了我先前「Linux 上不发 clear_halt」的改动。** 那个改动基于一条
-HYPOTHESIS（重置 data toggle 会让刚武装的 OUT 管道和设备错开），而一个跑得通的
-实现做的恰好相反，且把它放在 streaming 前的必经路径上。已恢复，默认发，保留
-`--no-clear-halt` 供真机 A/B。**该 A/B 已经做了，结果是决定性的**：不发 clear_halt
-一个字节都收不到，发了 PING 就来——见下面那一节。
+**This overturned my earlier change to "not send clear_halt on Linux".** That
+change rested on a HYPOTHESIS (resetting the data toggle puts a freshly armed
+OUT pipe out of step with the device), while a working implementation does the
+exact opposite and puts it on the mandatory path before streaming. It was
+restored and is sent by default, with `--no-clear-halt` kept for A/B tests on a
+real device. **That A/B test has been done and is decisive**: without
+clear_halt not a byte arrives; with it, the PING comes. See the section below.
 
-**已验证：`CLEAR_FEATURE(ENDPOINT_HALT)` 是必需步骤。** 先前对 OUT 超时提的
-「data toggle 不同步」假设方向对了一半：clear_halt 确实是缺失的那一步，但它解决的是
-**IN 完全不出数据**，而第一次写之后的 OUT 超时是另一个问题，见下。
+**Verified: `CLEAR_FEATURE(ENDPOINT_HALT)` is a required step.** The earlier
+"data toggle out of sync" hypothesis for the OUT timeouts was half right:
+clear_halt really was the missing step, but what it fixes is **IN producing no
+data at all**; the OUT timeouts after the first write are a different problem,
+see below.
 
-对照里确认一致、不用改的部分：按 subclass 找接口而不是按 index；alt setting 在
-claim 时就选 0，没有单独的 SET_INTERFACE；主机被动等 ping，不先发；读帧是 4 字节
-小端长度前缀且**长度含自身**（所以 payload 是 `length - 4`）。
+Parts confirmed to match, needing no change: find the interface by subclass,
+not by index; select alt setting 0 at claim time, with no separate
+SET_INTERFACE; the host waits passively for the ping and does not send first;
+frames are read with a 4-byte little-endian length prefix, and **the length
+includes itself** (so the payload is `length - 4`).
 
-#### 仍未解决
+#### Still unresolved
 
-**第一次交换之后握手就停**，两台设备表现一致：收到设备的 16 字节 PING、第一条出站
-消息写成功之后，IN 再无数据、后续写全部 `LIBUSB_ERROR_TIMEOUT`。首选假设是我们回给
-PING 的那条消息不被接受、设备据此拆掉了 Valeria 会话（因为两个方向是同时停的）。
-**不需要特定设备，iPad 就能继续验。**
+**The handshake stops after the first exchange**, the same on both devices:
+after receiving the device's 16-byte PING and successfully writing the first
+outbound message, IN gets no more data and every later write returns
+`LIBUSB_ERROR_TIMEOUT`. The leading hypothesis was that our reply to the PING
+is not accepted and the device tears down the Valeria session because of it
+(since both directions stop at once). **No particular device is needed; the iPad
+can be used to continue.**
 
-#### 决定性实验：不是 iPad 不兼容，是我们漏了 `clear_halt`
+#### The decisive experiment: the iPad is not incompatible, we missed `clear_halt`
 
-**先前这一节写的「iPad Air M3 不武装 Valeria、是 iPadOS 与 iOS 的行为差异」是错的，
-在此撤回。** 那个结论建立在一个没控住的变量上：iPhone 那轮**发了** `clear_halt`，
-iPad 那轮**没发**（当时刚按一条错误假设把它去掉）。设备不是唯一的差异项。
+**What this section said earlier, that "the iPad Air M3 does not arm Valeria
+because iPadOS behaves differently from iOS", was wrong and is withdrawn.** That
+conclusion rested on an uncontrolled variable: the iPhone run **did** send
+`clear_halt`, the iPad run **did not** (it had just been removed on a wrong
+hypothesis). The device was not the only difference.
 
-把 `clear_halt` 恢复后，**同一台 iPad、同一份代码、usbmuxd 同样 mask**，重跑：
+With `clear_halt` restored, **the same iPad, the same code, usbmuxd masked the
+same way**, run again:
 
 ```
 clear_halt            : both endpoints
-handshake state       : 1                              ← 越过 WaitingForPing(0)
+handshake state       : 1                              ← past WaitingForPing(0)
 handshake kick        : ok
-bulk reads            : with_data=1 bytes=16 packets=1 ← 16 字节 PING 到了
-outbound writes       : ok=1 failed=0                  ← 一次写成功
+bulk reads            : with_data=1 bytes=16 packets=1 ← the 16-byte PING arrived
+outbound writes       : ok=1 failed=0                  ← one write succeeded
 handshake final state : 4 (Stopping)
 ```
 
-对照上一轮（唯一差异是不发 clear_halt）：`bulk reads: with_data=0 bytes=0
-packets=0`、`handshake final state: 4` 但从未离开过状态 0。
+Compare the previous run (the only difference being no clear_halt):
+`bulk reads: with_data=0 bytes=0 packets=0`, `handshake final state: 4` but it
+never left state 0.
 
-**结论：`CLEAR_FEATURE(ENDPOINT_HALT)` 是必需步骤，不是可选的恢复手段。** 不发就
-一个字节都收不到。参考实现把它放在 streaming 前唯一的控制传输位置上是对的，我先前
-「重置 data toggle 会让刚武装的 OUT 管道错开」那条假设是错的。**iPad Air M3 与
-iPhone 16 Pro 行为一致，两台都能进握手。**
+**Conclusion: `CLEAR_FEATURE(ENDPOINT_HALT)` is a required step, not an optional
+recovery measure.** Without it not a single byte arrives. The reference was
+right to put it as the only control transfer before streaming, and my earlier
+hypothesis that "resetting the data toggle puts a freshly armed OUT pipe out of
+step" was wrong. **The iPad Air M3 and the iPhone 16 Pro behave the same; both
+get into the handshake.**
 
-#### 第二个错误：工具违反了上游对「恢复」的守卫条件
+#### The second mistake: the tool broke upstream's guards on "recovery"
 
-上一节说「下一步核对回给 PING 的消息」，核对之前先发现了更基础的问题。上游
-`CaptureSession.cpp` 发那条恢复序列时有三重守卫：
+The previous section said "next, check the reply to the PING", but a more basic
+problem turned up first. Upstream `CaptureSession.cpp` guards that recovery
+sequence three ways:
 
 ```cpp
 if (!ping_recovery_attempted &&
-    protocol.state() == quicktime::SessionState::WaitingForPing &&   // 只在设备还没说话时
+    protocol.state() == quicktime::SessionState::WaitingForPing &&   // only while the device has not spoken
     now >= ping_recovery_deadline) {
-    ping_recovery_attempted = true;                                  // 一次性
-    if (newly_activated_libusb0)                                     // 只有 libusb0 路径才发控制 kick
+    ping_recovery_attempted = true;                                  // once only
+    if (newly_activated_libusb0)                                     // the control kick only on the libusb0 path
         usb->recover_handshake();
     usb->write(quicktime::make_ping(), 1000);
 }
 ```
 
-无头工具三条全违反了：`0x40/0x40` 控制 kick 无条件发（而我们走的是 libusb1，上游在
-这条路径上**根本不发**）、每 2 秒重发一次未请求的 PING、且不看状态。所以在那次成功
-的运行里，握手已经进到 `WaitingForAudioClock` 之后，第 3 秒我们往一个活着的会话里
-插了一条厂商控制请求，然后开始刷 PING——**「第一次写成功、之后全部超时、设备也不再
-说话」的直接嫌疑就是这个**，而不是协议字节错。
+The headless tool broke all three: it sent the `0x40/0x40` control kick
+unconditionally (we are on libusb1, where upstream **never sends it**), resent
+an unrequested PING every 2 seconds, and ignored the state. So in that
+successful run, after the handshake had reached `WaitingForAudioClock`, at
+second 3 we injected a vendor control request into a live session and then
+started flooding PINGs. **That was the prime suspect for "the first write
+succeeds, everything after times out, and the device goes quiet"**, rather than
+wrong protocol bytes.
 
-已按上游的三重守卫改回，并把控制 kick 变成 `--control-kick` 显式开关。
+The tool was changed back to upstream's three guards, and the control kick
+became an explicit `--control-kick` switch.
 
-#### 设备可以卡进「采集配置摘不掉」的状态，只有重启能救
+#### The device can get stuck with a capture configuration that will not go away; only a restart helps
 
-- `0x52 wIndex=0` 在 180 秒里**发了 36 次、36 次全部 acknowledged**，`bNumConfigurations`
-  始终是 5。
-- 之后让 usbmuxd 正常运行（它把活动配置选到 4）再等 2 分钟，仍然是 5。所以「需要有人
-  SET_CONFIGURATION 回普通配置才会掉」这条假设**也不成立**。
-- 在这个状态下 `--no-cycle`（直接 claim 已存在的配置）也不行：5 次 set + 5 次 claim
-  全失败，`active_config` 一直停在 4，`overwrites=0`。
+- `0x52 wIndex=0` was **sent 36 times in 180 seconds, all 36 acknowledged**, and
+  `bNumConfigurations` stayed at 5.
+- Then letting usbmuxd run normally (it picks configuration 4) and waiting
+  another 2 minutes: still 5. So the hypothesis that "someone must
+  SET_CONFIGURATION back to a normal configuration for it to drop" **does not
+  hold either**.
+- In this state `--no-cycle` (claiming the existing configuration directly) does
+  not work either: 5 sets and 5 claims all fail, `active_config` stays at 4,
+  `overwrites=0`.
 
-即设备既不肯摘掉采集配置，也不肯把它设为活动配置。已知拔插不能复位、disable 被
-acknowledged 但无效，**重启设备是唯一出路**（重启后实测回到 `numcfg=4 active=4`）。
+That is, the device neither drops the capture configuration nor lets it become
+the active one. Replugging is known not to reset it, and disable is
+acknowledged but has no effect: **restarting the device is the only way out**
+(after a restart it measured `numcfg=4 active=4` again).
 
-顺带一条工具改进（来自参考实现，它的 disable 是 20 次循环）：reset 等待期内现在每
-5 秒重发一次 disable 并报告发了几次、几次被 ack，而不是只发一次。上面那个「36 次」
-就是这条改进测出来的。
+A tool improvement along the way (from the reference, whose disable is a loop
+of 20): during the reset wait it now resends disable every 5 seconds and reports
+how many were sent and acknowledged, rather than sending once. The "36" above
+was measured with this.
 
-#### 重启后复验：守卫修复是对的，但不是原因
+#### Rechecked after a restart: the guard fix was right, but it was not the cause
 
-重启后带守卫修复重跑：
+Run again after a restart, with the guard fix:
 
 ```
 recovery              : ready=yes set_attempts=2 overwrites=0 claim_attempts=2
 clear_halt            : both endpoints
 handshake state       : 1
-ping attempts         : 0          ← 不再发 kick、不再刷未请求的 PING
+ping attempts         : 0          ← no more kick, no more unrequested PINGs
 outbound writes       : ok=1 failed=0
 bulk reads            : with_data=1 bytes=16 packets=1
 ```
 
-`ping attempts : 0` 说明守卫生效了：状态一离开 `WaitingForPing`，恢复序列就不再触发。
-也没有任何写超时——因为我们不再乱写。
+`ping attempts : 0` shows the guards work: once the state leaves
+`WaitingForPing`, the recovery sequence no longer fires. There are no write
+timeouts either, because we no longer write at random.
 
-**但握手仍然停在 `WaitingForAudioClock`。** 设备发一个 PING、接受我们的回复、然后
-40 秒内不再说话，`SYNC CWPA` 始终不来。所以**「控制 kick 破坏了会话」这条假设也被
-推翻了**——它确实是个该修的错误，但不是当前阻塞的原因。
+**But the handshake still stops at `WaitingForAudioClock`.** The device sends
+one PING, accepts our reply, then says nothing for 40 seconds; `SYNC CWPA` never
+comes. So **the hypothesis that "the control kick broke the session" is
+overturned too**: it was a real bug worth fixing, but not the current blocker.
 
-#### 已核对：包 magic 的字节序是对的，不要去「修」它
+#### Checked: the byte order of the packet magic is right; do not "fix" it
 
-`fourcc('p','i','n','g')` 按 Apple 的显示顺序等于 `0x70696E67`，`append_u32_le` 再把它
-按小端写出去，所以线上字节是 `67 6E 69 70`——**看起来像 "gnip"**。头文件里那段注释
-说的就是这件事。
+`fourcc('p','i','n','g')` in Apple's display order equals `0x70696E67`, and
+`append_u32_le` writes it out little-endian, so the bytes on the wire are
+`67 6E 69 70`, which **looks like "gnip"**. The comment in the header is about
+exactly this.
 
-判据是解析器：`read_u32_le` + 同一个 `fourcc` 常量，而它**确实认出了设备发来的 PING**
-（状态从 0 进到 1 就是证据）。收发两侧用同一约定并且能对上设备，所以约定正确。把它
-「改成 ASCII 正序」会破坏一个已经在 Windows 上工作的协议。
+The parser is the judge: `read_u32_le` + the same `fourcc` constant, and it
+**really did recognize the PING the device sent** (the state moving from 0 to 1
+is the proof). Both sides use the same convention and it matches the device, so
+the convention is correct. "Fixing" it to ASCII order would break a protocol
+that already works on Windows.
 
-#### 记下一处与参考实现的差异（要等 CWPA 之后才用得上）
+#### A noted difference from the reference (only matters after CWPA)
 
-参考实现在收到 `SYNC CWPA` 之后**连发两次 `ASYN HPD1`**（`WriteDataToUsb(deviceInfo)`
-调了两次，日志也打两遍），我们只发一次。目前还走不到那一步，先记着。
+After receiving `SYNC CWPA`, the reference **sends `ASYN HPD1` twice in a row**
+(`WriteDataToUsb(deviceInfo)` is called twice, and the log prints twice); we
+send it once. We could not get that far yet, so it is just noted.
 
-#### 下一个待测变量：屏幕是否解锁 —— 已排除
+#### The next variable to test, whether the screen is unlocked, is ruled out
 
-星翼确认设备**全程没有锁过屏**。所以解锁不是变量，这条排除掉。
+Xingyi confirmed the device **was never locked during the runs**. So unlocking
+is not the variable; ruled out.
 
-#### 已确认：iOS 每个开机周期只服务一次 Valeria 会话
+#### Confirmed: iOS serves only one Valeria session per boot
 
-重启后连跑两轮，**两轮的 claim 都成功**，所以这不是竞争或时序问题：
+Two runs back to back after a restart; **both claims succeeded**, so this is not
+a race or timing problem:
 
 ```
-===== run 1: 重启后的第一次会话 =====
+===== run 1: first session after the restart =====
 recovery              : ready=yes set_attempts=2 claim_attempts=2
 clear_halt            : both endpoints
 inbound               : 16 bytes
-  10 00 00 00 67 6e 69 70 00 00 00 00 01 00 00 00     ← 设备的 PING
+  10 00 00 00 67 6e 69 70 00 00 00 00 01 00 00 00     ← the device's PING
 outbound              : 16 bytes
-  10 00 00 00 67 6e 69 70 00 00 00 00 01 00 00 00     ← 我们的回复
+  10 00 00 00 67 6e 69 70 00 00 00 00 01 00 00 00     ← our reply
 handshake state       : 1
 bulk reads            : with_data=1 bytes=16 packets=1
 
-===== 主机端口复位 =====  numcfg=5 active=1
+===== host port reset =====  numcfg=5 active=1
 
-===== run 2: 同一开机周期内的第二次会话 =====
+===== run 2: second session in the same boot =====
 recovery              : ready=yes set_attempts=1 claim_attempts=1
 clear_halt            : both endpoints
-bulk reads            : with_data=0 bytes=0 packets=0     ← 零字节
+bulk reads            : with_data=0 bytes=0 packets=0     ← zero bytes
 ```
 
-**结论：第一次会话能收到 PING，同一开机周期内的第二次就沉默。** 这解释了今天所有的
-「结果不可重复」，也解释了采集配置为什么会变成摘不掉——iOS 那边留着一个半开会话。
-推论：**我们的 teardown 没有落地。**
+**Conclusion: the first session gets a PING; a second one in the same boot is
+silent.** That explains all of the day's "results do not repeat", and also why
+the capture configuration became impossible to remove: iOS keeps a half-open
+session. Inference: **our teardown never took effect.**
 
-#### 副产品一：字节序约定在线上得到证实
+#### By-product one: the byte order convention is confirmed on the wire
 
-设备发来的 PING 是 `10 00 00 00 67 6e 69 70 ...`——magic 字节确实是 `67 6e 69 70`
-（"gnip"），和 `fourcc` 显示顺序 + `append_u32_le` 产生的完全一致。我们的回复与设备的
-PING **逐字节相同**。这条从「按代码推理」升级成了「线上实测」，不要再动它。
+The device's PING is `10 00 00 00 67 6e 69 70 ...`: the magic bytes really are
+`67 6e 69 70` ("gnip"), exactly what the `fourcc` display order +
+`append_u32_le` produce. Our reply is **byte-for-byte identical** to the
+device's PING. This went from "reasoned from the code" to "measured on the
+wire"; leave it alone.
 
-#### 副产品二：Valeria 接口的端点布局已封闭，不存在选错的可能
+#### By-product two: the Valeria interface's endpoint layout is closed; there is no wrong pair to pick
 
-配置 5（`iConfiguration 10 = "PTP + Apple Mobile Device + Valeria"`）的完整布局：
+The full layout of configuration 5
+(`iConfiguration 10 = "PTP + Apple Mobile Device + Valeria"`):
 
-| 接口 | 类/子类/协议 | alt | 端点 |
+| Interface | Class/subclass/protocol | alt | Endpoints |
 |---|---|---|---|
 | 0 | 06/01/01 Imaging PTP | 0 | 0x01 OUT, 0x81 IN, 0x82 INT |
 | 1 | FF/FE/02 usbmux | 0 | 0x02 OUT, 0x83 IN |
-| **2** | **FF/2A/FF Valeria** | **只有 0** | **0x84 IN, 0x03 OUT，各 512 B** |
-| 3 | 02/0D Communications | 0 | 无 |
-| 4 | 0A/00/01 CDC Data | 0 / 1 | alt 0 无；alt 1 有 0x85 IN 等 |
+| **2** | **FF/2A/FF Valeria** | **0 only** | **0x84 IN, 0x03 OUT, 512 B each** |
+| 3 | 02/0D Communications | 0 | none |
+| 4 | 0A/00/01 CDC Data | 0 / 1 | none in alt 0; alt 1 has 0x85 IN etc. |
 
-Valeria 接口**只有一个 alt setting、只有两个 bulk 端点**，所以
-`interface=2 alt=0 in=0x84 out=0x03` 是唯一可能的选择。「参考文档说有 4 个 bulk 端点、
-我们可能挑错了那一对」这条假设**彻底排除**。
+The Valeria interface has **only one alt setting and only two bulk endpoints**,
+so `interface=2 alt=0 in=0x84 out=0x03` is the only possible choice. The
+hypothesis "the reference notes mention 4 bulk endpoints, so we may have picked
+the wrong pair" is **ruled out completely**.
 
-#### 根因找到了：usbmuxd 1.1.1 把配置号钉死在 4
+#### Root cause found: usbmuxd 1.1.1 pins the configuration number to 4
 
-**这一条把前面所有关于 lockdown 协议栈的推测都作废了，而且修法便宜得多。**
+**This makes all the earlier speculation about a lockdown protocol stack moot,
+and the fix is much cheaper.**
 
-先看 Windows 那边到底是什么安排。`src/App/Services/IPhoneFilterDriverService.cs` 检查的
-是这三件事：
+First, what is the arrangement on Windows?
+`src/App/Services/IPhoneFilterDriverService.cs` checks three things:
 
 ```csharp
-service == "usbccgp"                       // 微软复合设备父驱动，原样保留
-UpperFilters 含 "libusb0"                  // 我们的访问只是一个上层过滤器
-LowerFilters 含 "AppleLowerFilter" / "AppleKmdfFilter"   // 苹果的过滤器原样保留
+service == "usbccgp"                       // Microsoft's composite parent driver, kept as is
+UpperFilters contains "libusb0"            // our access is only an upper filter
+LowerFilters contains "AppleLowerFilter" / "AppleKmdfFilter"   // Apple's filters kept as is
 ```
 
-即 **Windows 上苹果的驱动栈完整保留，libusb0 只是加了一层上层过滤器来获得额外访问**。
-AMDS 的 lockdown 会话一直活着，我们同时也能说话。这也解释了星翼的观察——UsbDk 那类后端
-在 Windows 上和苹果驱动不兼容，因为它是**替换**驱动而不是加过滤器。
+That is, **on Windows Apple's driver stack stays complete, and libusb0 only adds
+an upper filter for extra access**. AMDS's lockdown session stays alive while
+we talk at the same time. This also explains Xingyi's observation that backends
+like UsbDk are incompatible with Apple's drivers on Windows: they **replace** the
+driver rather than adding a filter.
 
-Linux 上对应的安排本来天然可行：**usbmuxd 拿 interface 1（`FF/FE`），我们拿
-interface 2（`FF/2A`），同一个配置 5 的两个不同接口**——内核允许。
+The corresponding arrangement on Linux is naturally possible: **usbmuxd takes
+interface 1 (`FF/FE`) and we take interface 2 (`FF/2A`), two different
+interfaces of the same configuration 5**, which the kernel allows.
 
-那为什么不行？看 usbmuxd **1.1.1** 的 `src/usb.c`：
+So why did it not work? Look at `src/usb.c` in usbmuxd **1.1.1**:
 
 ```c
 int desired_config = devdesc.bNumConfigurations;
 if (desired_config > 4) {
-    desired_config = 4;          // ← 就是这一行
+    desired_config = 4;          // ← this line
 }
 ```
 
-采集配置存在时 `bNumConfigurations = 5`，本来 `desired_config` 就该是 5，**这个 clamp
-硬把它压回 4**。于是 usbmuxd 永远去抢配置 4、抢不到就放弃设备，lockdown 会话从来不存在。
+With the capture configuration present, `bNumConfigurations = 5`, so
+`desired_config` should be 5, but **this clamp forces it back to 4**. usbmuxd
+therefore always tries to take configuration 4, gives up on the device if it
+cannot, and the lockdown session never exists.
 
-而 usbmuxd **master** 早就改了。它有个 `guess_mode()`，专门认 Valeria：
+usbmuxd **master** changed this long ago. It has a `guess_mode()` that
+recognizes Valeria specifically:
 
 ```c
 if(intf->bInterfaceClass == INTERFACE_CLASS &&
@@ -577,78 +704,107 @@ if(intf->bInterfaceClass == INTERFACE_CLASS &&
 usbmuxd_log(LL_NOTICE, "Found Valeria and Apple USB Multiplexor in device %i-%i configuration 5", ...);
 ```
 
-并且 `set_valid_configuration()` 是**从高到低**遍历配置的
-（`for(j = bNumConfigurations ; j > 0 ; j--)`），所以采集配置在时它会选**配置 5**，
-只 claim 自己的 interface 1，把 interface 2 留给我们。
+And `set_valid_configuration()` walks the configurations **from highest to
+lowest** (`for(j = bNumConfigurations ; j > 0 ; j--)`), so with the capture
+configuration present it picks **configuration 5**, claims only its own
+interface 1, and leaves interface 2 to us.
 
-**这正是 Windows 那套安排的 Linux 等价物。**
+**That is exactly the Linux equivalent of the Windows arrangement.**
 
-#### 结论与代价
+#### Conclusion and cost
 
-- **不需要写 lockdown 协议栈。** 那条路（USBMUX 版本握手 → 62078 → pair record TLS）
-  的前提是「Linux 上没法共存」，而共存不成立的唯一原因是 usbmuxd 1.1.1 的那行 clamp。
-- 修法是**版本要求**，不是打补丁：upstream 至今没有 1.1.1 之后的 tag，所以只能用 git
-  master。Arch 的 AUR 有 `usbmuxd-git`（`1:1.1.1.r47.g049877e`），已核实提交
-  `049877e`（2023-04-21）确实含 `guess_mode` / `has_valeria`。
-- **代价要讲清楚**：替换系统级 usbmuxd 会影响这台机器上**所有** iOS 设备访问
-  （libimobiledevice、GNOME 的照片导入、Steam 之类都走它）。它是可回滚的
-  （`pacman -S extra/usbmuxd` 装回），但属于系统组件变更，需要星翼同意。
-- 对发行的影响：Linux 版需要在文档里写明「需要支持 Valeria 的 usbmuxd（git master
-  之后）」。这比要求用户装打过补丁的私有版本干净得多。
+- **No lockdown protocol stack needs writing.** That route (USBMUX version
+  handshake → 62078 → pair record TLS) assumed "coexistence is impossible on
+  Linux", and the only reason coexistence failed is that one clamp in usbmuxd
+  1.1.1.
+- The fix is a **version requirement**, not a patch: upstream still has no tag
+  after 1.1.1, so only git master will do. Arch's AUR has `usbmuxd-git`
+  (`1:1.1.1.r47.g049877e`); commit `049877e` (2023-04-21) was checked and does
+  contain `guess_mode` / `has_valeria`.
+- **The cost has to be stated clearly**: replacing the system usbmuxd affects
+  **all** iOS device access on the machine (libimobiledevice, GNOME's photo
+  import, Steam and so on all go through it). It can be rolled back
+  (`pacman -S extra/usbmuxd` reinstalls it), but it is a change to a system
+  component and needed Xingyi's consent.
+- Effect on releases: the Linux version's documentation must say "needs a
+  Valeria-aware usbmuxd (git master or later)". That is much cleaner than
+  asking users to install a privately patched build.
 
-#### 两个命题，只有一个被证明了
+#### Two propositions, only one of them proven
 
-必须分清，因为我上一轮把它们混着说了：
+They need to be kept apart, since I mixed them in the previous round:
 
-1. **已证明（代码级）**：usbmuxd 1.1.1 把 `desired_config` clamp 到 4，所以它**不可能**
-   在配置 5 上共存。
-2. **未证明**：iOS 需要一个活着的 lockdown/mux 会话才肯发 `SYNC CWPA`。
+1. **Proven (at the code level)**: usbmuxd 1.1.1 clamps `desired_config` to 4,
+   so it **cannot** coexist on configuration 5.
+2. **Not proven**: iOS needs a live lockdown/mux session before it sends
+   `SYNC CWPA`.
 
-如果第 2 条是假的，那换新 usbmuxd 对我们这个卡死**毫无帮助**，真正的原因仍然未知。
-所以实验的价值是双向的：中了就修好了，没中就便宜地砍掉一整个分支。
+If 2 were false, a newer usbmuxd would **not help at all** with our hang, and
+the real cause would still be unknown. So the experiment pays off either way:
+if it hits, the problem is fixed; if it misses, a whole branch is cheaply cut
+off.
 
-#### 实验环境已就绪，且没有改动系统
+#### The experiment environment is ready, without changing the system
 
-usbmuxd git master 已在 `/tmp/ipm_muxd` 本地构建完成（`1.1.1-git-3ded00c`，
-`--prefix=/tmp/ipm_muxd/prefix`），**没有装进系统、没有动 pacman**。这比装 AUR 包更轻：
-测试时把系统 usbmuxd mask 掉、前台跑我们这份，测完 unmask，除此之外无残留。
+usbmuxd git master was built locally in `/tmp/ipm_muxd` (`1.1.1-git-3ded00c`,
+`--prefix=/tmp/ipm_muxd/prefix`), **not installed into the system, pacman
+untouched**. That is lighter than installing the AUR package: mask the system
+usbmuxd for the test, run ours in the foreground, unmask afterwards, and
+nothing is left behind.
 
-#### 打包方式：几个方案与代价（待星翼拍板）
+#### Packaging: options and their costs (for Xingyi to decide)
 
-星翼提出「客户端自带一个 usbmuxd 也不是不行」。前提约束是：**usbmuxd 设计上是单例**
-——它独占 `/var/run/usbmuxd`、由 udev 激活、还专门有 `--exit`/`-X` 用来让已在运行的实例
-退出。两个实例会抢同一批设备。
+Xingyi suggested that "the client could ship its own usbmuxd". The constraint:
+**usbmuxd is a singleton by design**. It owns `/var/run/usbmuxd`, is activated
+by udev, and even has `--exit`/`-X` to make a running instance quit. Two
+instances would fight over the same devices.
 
-**方案 A：要求系统上的 usbmuxd 支持 Valeria。**
-优点：不打包、单一守护进程、符合 Linux 打包惯例、其它 iOS 工具照常工作。
-缺点：**upstream 至今没有带这段代码的 release**（1.1.1 是 2020 年的最新 tag），
-Debian/Ubuntu/Fedora 稳定版用户无法满足，实际上等于长期挡住大部分发行版。
+**Option A: require the system usbmuxd to be Valeria-aware.**
+Pros: nothing to bundle, a single daemon, matches Linux packaging conventions,
+other iOS tools keep working.
+Cons: **upstream still has no release containing this code** (1.1.1 from 2020
+is the latest tag), so users of stable Debian/Ubuntu/Fedora cannot satisfy it;
+in practice it blocks most distributions for a long time.
 
-**方案 B：自带 usbmuxd，采集期间跑自己那份。**
-做法就是现在测试脚本干的事：停掉并 mask 系统守护进程 → 跑我们的 → 退出时恢复。
-优点：不管发行版带的是哪个版本都能用、自洽。
-缺点：**我们运行期间这台机器上其它 iOS 工具全部失效**（照片导入、libimobiledevice……）；
-需要 root 去停系统服务；要防 udev 把系统那份重新拉起；还要自己构建维护一份 GPL 守护进程。
+**Option B: ship our own usbmuxd and run it during capture.**
+This is what the test script does now: stop and mask the system daemon → run
+ours → restore on exit.
+Pros: works whatever version the distribution ships; self-contained.
+Cons: **every other iOS tool on the machine stops working while we run** (photo
+import, libimobiledevice…); stopping the system service needs root; udev must
+be kept from restarting the system copy; and we have to build and maintain a
+GPL daemon ourselves.
 
-**方案 D：不用 usbmuxd，自己讲 mux/lockdown。** 只有在第 2 条成立、且 A 和 B 都不可接受时
-才值得——成本是那套 USBMUX + 62078 + pair record TLS 协议栈。
+**Option D: no usbmuxd; speak mux/lockdown ourselves.** Only worth it if
+proposition 2 holds and both A and B are unacceptable; the cost is that whole
+USBMUX + 62078 + pair record TLS stack.
 
-**倾向 A，B 作为兜底**，理由不是打包洁癖，而是这个项目自己的既定立场。
-`IPhoneFilterDriverService.cs` 上有一句注释写得很清楚：
+**Leaning A, with B as the fallback**, not out of packaging purism but because
+of this project's own established stance. A comment in
+`IPhoneFilterDriverService.cs` says it plainly:
 
 > The WPF process intentionally never installs or mutates drivers.
 
-Windows 侧的做法是**检查驱动状态并告知用户**，而不是偷偷替换。Linux 侧对等的做法就是
-**检测 usbmuxd 能力并在环境报告里说明**，而不是默默替换用户的守护进程。B 作为可选模式
-提供给满足不了 A 的发行版是合理的，但不该是默认。
+The Windows side **checks driver state and tells the user** rather than
+silently replacing anything. The Linux equivalent is **detecting usbmuxd's
+capabilities and explaining them in the environment report**, not silently
+replacing the user's daemon. Offering B as an optional mode for distributions
+that cannot meet A is reasonable, but it should not be the default.
 
-**这个决定可以等实验之后再做**——如果第 2 条是假的，整个讨论就不成立。
+**This decision could wait for the experiment**: if proposition 2 were false,
+the whole discussion would be moot.
 
-#### 已验证：换成 Valeria-aware 的 usbmuxd 之后，整条链通了
+(Outcome: the portable build ended up shipping a usbmuxd built from pinned git
+commits, installed only when the user runs `setup-usbmuxd.sh`, which replaces
+the system copy through a systemd drop-in and a udev rule override. See
+[LINUX_APP.md](LINUX_APP.md).)
 
-usbmuxd git master（`1.1.1-git-3ded00c`，本地构建于 `/tmp/ipm_muxd`，**未装进系统**）
-前台运行，系统那份 mask 掉，然后 `--enable-only` 发 `0x52 wIndex=2`，再用 `--no-cycle`
-claim interface 2：
+#### Verified: with a Valeria-aware usbmuxd the whole chain works
+
+usbmuxd git master (`1.1.1-git-3ded00c`, built locally in `/tmp/ipm_muxd`,
+**not installed into the system**) running in the foreground with the system
+copy masked; then `--enable-only` sends `0x52 wIndex=2`, and `--no-cycle`
+claims interface 2:
 
 ```
 handshake state       : 2          ← Negotiating
@@ -660,30 +816,33 @@ bulk reads            : with_data=2096 bytes=60660996 packets=2127
 video frames (protocol): 849
 ```
 
-**849 帧真实视频（55 MB H.264）、1164 个音频包、961 次出站写全部成功、零失败。**
-握手从 `WaitingForPing(0)` 一路走到 `Streaming(3)`。
+**849 frames of real video (55 MB of H.264), 1164 audio packets, all 961
+outbound writes succeeded, zero failures.** The handshake went all the way from
+`WaitingForPing(0)` to `Streaming(3)`.
 
-第 2 条命题（iOS 需要活着的 lockdown/mux 会话才肯发 `SYNC CWPA`）**成立**。
-usbmuxd 的日志里能直接看到那条会话：
+Proposition 2 (iOS needs a live lockdown/mux session before it sends
+`SYNC CWPA`) **holds**. The session is visible directly in usbmuxd's log:
 
 ```
 connection_teardown dev 2 sport 10 dport 62078
 ```
 
-`62078` 就是 lockdown 的端口。所以 Windows 上 AMDS 提供的那个东西，在 Linux 上由
-Valeria-aware 的 usbmuxd 提供，前提只是它得肯待在配置 5 上。
+`62078` is the lockdown port. So what AMDS provides on Windows is provided on
+Linux by a Valeria-aware usbmuxd, as long as it is willing to stay on
+configuration 5.
 
-#### 落盘的东西是真的
+#### What was written to disk is real
 
 ```
 ffprobe gitmux.h264 → codec=h264 2360x1640 pix_fmt=yuvj420p nb_read_frames=849
 ffprobe gitmux.wav  → pcm_s16le 48000 Hz 2ch
 ```
 
-抽第 120 帧转 PNG，看到的是 iPad 桌面本身：时钟/备忘录/照片/天气小组件、Dock、
-分页指示点，2360×1640 横屏。
+Frame 120 converted to PNG shows the iPad's home screen itself: the clock,
+notes, photos and weather widgets, the Dock, the page dots, 2360×1640
+landscape.
 
-再把这份真机流灌回我们自己的解码器和渲染器：
+Then the real device's stream was fed back into our own decoder and renderer:
 
 ```
 decoder : h264 (libavcodec vaapi) output=nv12 hardware=yes   frames: 300/300
@@ -693,32 +852,38 @@ renderer: vs CPU colour maths mean=0.870 worst=158 → PASS
 exported surface : memory_fd=65 done_fd=66 free_fd=67 vk_format=37
 ```
 
-注意色彩那行：`transfer=srgb`、`range=full` 不是我们的兜底默认值，而是**从设备码流的 VUI
-里读出来的**——色彩合并逻辑确实在按设计工作，而不是一路套默认值。
+Note the color line: `transfer=srgb` and `range=full` are not our fallback
+defaults but were **read from the VUI of the device's stream**, so the color
+merging logic really works as designed rather than applying defaults
+throughout.
 
-**至此 M1 的整条链在真机数据上闭环**：USB 采集 → 解码（VAAPI）→ libplacebo 渲染 →
-导出 FD。只剩把 FD 导进 Avalonia 窗口（WP6）。
+**With that, the whole M1 chain closes on real device data**: USB capture →
+decoding (VAAPI) → libplacebo rendering → exported FD. Only importing the FD
+into the Avalonia window (WP6) remained.
 
-#### 已落地：系统换成 usbmuxd-git，采集变成「什么都不用做」
+#### Done: the system switched to usbmuxd-git, and capture needs no action at all
 
-星翼授权后卸掉发行版的 `usbmuxd 1.1.1-4`，用 paru 装了 AUR 的
-`usbmuxd-git 1:1.1.1.r72.g3ded00c-1`（`pactree -r usbmuxd` 显示无反向依赖，所以替换是
-低风险的；`--noconfirm` 装不了有冲突的包，得先 `pacman -R` 再装）。
+With Xingyi's authorization, the distribution's `usbmuxd 1.1.1-4` was removed
+and the AUR's `usbmuxd-git 1:1.1.1.r72.g3ded00c-1` installed with paru
+(`pactree -r usbmuxd` showed no reverse dependencies, so the replacement was low
+risk; `--noconfirm` cannot install a conflicting package, so `pacman -R` came
+first).
 
-装完之后系统 usbmuxd 自己就把事办了：
+Afterwards the system usbmuxd took care of things by itself:
 
 ```
 Found Valeria and Apple USB Multiplexor in device 3-59 configuration 5
 Switching device 3-59 mode to 1
 Found usbmux interface for device 3-59: 1
-Changing configuration of device 3-59: 4 -> 5        ← 它自己选了配置 5
+Changing configuration of device 3-59: 4 -> 5        ← it chose configuration 5 itself
 Connected to v2.0 device 1 ... serial 00008122-000161993C98401C
 ```
 
-然后**什么都不用 mask、不用发 0x52、不用重启设备**，直接 `--no-cycle`：
+Then, **with nothing masked, no 0x52 sent and no device restart**, straight to
+`--no-cycle`:
 
 ```
-configuration_was_set : no (already active)      ← 我们一发 SET_CONFIGURATION 都没送
+configuration_was_set : no (already active)      ← we did not send a single SET_CONFIGURATION
 recovery              : ready=yes set_attempts=0 claim_attempts=1
 clear_halt            : both endpoints
 handshake state       : 1 → 2 → 3
@@ -727,187 +892,237 @@ audio                 : packets=928 bytes=3801088
 outbound writes       : ok=789 failed=0
 ```
 
-`set_attempts=0` 这一行是重点：**配置由 usbmuxd 选好，我们只 claim interface 2**——这就是
-Windows 上 AppleUsbFilter 那套安排的 Linux 等价物，而且是靠发行版组件实现的，不是靠我们
-去抢。
+The `set_attempts=0` line is the point: **usbmuxd picks the configuration and
+we only claim interface 2**. That is the Linux equivalent of the AppleUsbFilter
+arrangement on Windows, achieved with a distribution component rather than by
+racing for it.
 
-#### 「每个开机周期只一次会话」的限制消失了
+#### The "one session per boot" limit went away
 
-不重启、不 mask，连续再跑两轮：第二轮干净地走完 `1 → 2 → 3`，10 秒 251 帧（约 25 fps）、
-零写失败。**所以那个限制本来就是半开会话的后果**，会话能正常建立和拆除之后它自己就没了。
+Without a restart or masking, two more runs in a row: the second went cleanly
+through `1 → 2 → 3`, 251 frames in 10 seconds (about 25 fps), no write
+failures. **So that limit was a consequence of the half-open session**; once
+sessions are set up and torn down properly, it disappears.
 
-#### 新发现的小问题：紧邻上一轮启动会撞到上一轮的 teardown
+#### A small new problem: starting right after the previous run hits that run's teardown
 
-连续两轮里的第一轮落在 `handshake state : 5`（Stopped），只拿到 8 个样本，`bulk reads`
-里有 3 个包是上一轮尾巴上的数据。即**上一次会话的拆除还在飞的时候就开了新会话**。
-下一步要在启动时加一个 settle/drain：开始读之前把管道里的残留吃掉、并确认协议状态是
-`WaitingForPing`。这条现在很好测——不需要重启设备了。
+The first of two back-to-back runs ended at `handshake state : 5` (Stopped)
+with only 8 samples, and 3 of the packets in `bulk reads` were data from the
+tail of the previous run. That is, **a new session was opened while the
+previous one's teardown was still in flight**. The next step was a settle/drain
+at startup: consume what is left in the pipe before reading, and make sure the
+protocol state is `WaitingForPing`. This is easy to test now, since the device
+no longer needs restarting.
 
-#### 关于「怎么让用户拿到能用的 usbmuxd」
+#### On "how users get a usbmuxd that works"
 
-实验用的是本地构建、前台运行、系统 unit mask 掉的方式，**没有改动系统**。发行时的方案
-选择见上面那一节，现在有了实测结果，判据也清楚了：**必须是 Valeria-aware 的 usbmuxd，
-1.1.1 不行。**
-判据是 usbmuxd 日志里出现
-`Found Valeria and Apple USB Multiplexor in device ... configuration 5`，
-并且我们的握手能从 `WaitingForAudioClock` 走到 `Negotiating`。
+The experiment used a local build run in the foreground with the system unit
+masked, **without changing the system**. The packaging options are in the
+section above; with measured results the criterion is now clear: **it must be a
+Valeria-aware usbmuxd; 1.1.1 will not do.** The test is that usbmuxd's log shows
+`Found Valeria and Apple USB Multiplexor in device ... configuration 5`,
+and our handshake gets from `WaitingForAudioClock` to `Negotiating`.
 
-#### 剩下的问题，以及它为什么难迭代
+#### The remaining problem, and why it was hard to iterate on
 
-即使是开机后的第一次会话也停在 `WaitingForAudioClock`：设备发 PING、我们回一个字节
-相同的 PING、写成功（URB 完成即设备已 ACK）、然后 `SYNC CWPA` 不来。
+(Written before the usbmuxd root cause was found.) Even the first session after
+boot stopped at `WaitingForAudioClock`: the device sends a PING, we reply with a
+byte-identical PING, the write succeeds (the URB completing means the device
+ACKed), and then `SYNC CWPA` does not come.
 
-接线层面已经全部排除：接口对、端点对、claim 成功、`clear_halt` 成功、回复字节正确。
-所以问题在会话语义上。
+The wiring had been ruled out completely: right interface, right endpoints,
+claim succeeded, `clear_halt` succeeded, reply bytes correct. So the problem lay
+in session semantics.
 
-#### 已测：usbmuxd 开着也没用（但这一轮没能证伪 lockdown 假设）
+#### Tested: having usbmuxd running did not help (but that round could not falsify the lockdown hypothesis)
 
-一轮**不 mask usbmuxd** 的运行（重启后的第一次会话，代码是修好守卫、发 clear_halt 的
-版本）：结果与 mask 时**完全一样**——PING 进、字节相同的回复出、然后沉默。
+A run **without masking usbmuxd** (the first session after a restart, with the
+fixed guards and clear_halt): the result was **exactly the same** as when
+masked. The PING comes in, a byte-identical reply goes out, then silence.
 
-但它**没有真正检验那条假设**，因为 usbmuxd 从未在配置 5 上建立会话。它的日志：
+But it **did not really test that hypothesis**, because usbmuxd never set up a
+session on configuration 5. Its log:
 
 ```
-17:35:30 Removed device 1 on location 0x30037     ← 我们重枚举时它的会话死了
-17:35:30 usbmuxd shutting down                    ← -z/socket activation 导致重启
+17:35:30 Removed device 1 on location 0x30037     ← its session died when we re-enumerated
+17:35:30 usbmuxd shutting down                    ← restarted because of -z/socket activation
 17:35:30 usbmuxd v1.1.1 starting up
 17:35:30 Could not set configuration 4 for device 3-56: LIBUSB_ERROR_BUSY
-17:35:30 Initialization complete                  ← 放弃了这个设备
+17:35:30 Initialization complete                  ← gave up on the device
 ```
 
-所以这一轮的环境实际上等于「没有 mux 会话」。**要真正检验，必须让配置 5 的
-interface 1 上有一个活着的 mux 会话**，而 usbmuxd 1.1.1 不会这么做——`usbmuxd --help`
-里没有任何「不要改配置」的开关，只有 `-p/--no-preflight`（关 lockdownd preflight），
-不是我们要的。
+So that round's environment was in effect "no mux session". **A real test
+needs a live mux session on interface 1 of configuration 5**, and usbmuxd 1.1.1
+will not do that: `usbmuxd --help` has no "do not change the configuration"
+switch, only `-p/--no-preflight` (turns off the lockdownd preflight), which is
+not what we need.
 
-#### 估算更正：自己讲 mux 不是「一百行探针」
+#### Estimate correction: speaking mux ourselves is not "a hundred-line probe"
 
-先前把「claim interface 1、发一条 usbmux `ListDevices` 看 iOS 反应」估成约一百行，
-**这个估算是错的**。`ListDevices` 是 usbmuxd **守护进程**的 API，不是 USB 线上的东西。
-线上要做的是：USBMUX 自己的版本握手 → 类 TCP 通道连到 lockdown 的 62078 端口 → 用
-`/var/lib/lockdown` 里的 pair record 做 TLS。这是一整套协议栈，不是探针。
+The earlier estimate of about a hundred lines for "claim interface 1, send a
+usbmux `ListDevices` and see how iOS reacts" **was wrong**. `ListDevices` is an
+API of the usbmuxd **daemon**, not something on the USB wire. On the wire you
+need USBMUX's own version handshake → a TCP-like channel to lockdown port 62078
+→ TLS with the pair record from `/var/lib/lockdown`. That is a whole protocol
+stack, not a probe.
 
-#### Windows 基线已实测：同一台设备、同一个系统版本，Windows 能出画
+#### Windows baseline measured: same device, same OS version, Windows shows a picture
 
-星翼在 Windows 机器上用上游 release 插同一台 iPad Air M3（iPadOS 27 Beta 4）实测
-**可以镜像并控制**，但**并不稳定**：有时只出一帧就卡死掉线，有时能一直出，
-「再怎么说都能出一帧」。他同时观察到数据线接触不太稳、容易掉。
+Xingyi tested the upstream release on a Windows machine with the same iPad Air
+M3 (iPadOS 27 Beta 4): it **can mirror and control**, but **not reliably**:
+sometimes only one frame arrives before it freezes and drops, sometimes it
+keeps going, but "it always gets at least one frame". He also noticed the cable
+connection was flaky and dropped easily.
 
-**所以 Windows 不是一条干净的基线，这一点必须记清楚。** 但它仍然排除了协议本身，
-而且两边的失败点是**不同的**：
+**So Windows is not a clean baseline, and that has to be remembered.** It still
+rules out the protocol itself, and the two sides fail at **different** points:
 
-| | 能走到哪 | 稳定性 |
+| | How far it gets | Reliability |
 |---|---|---|
-| Windows | **每次都至少出一帧**——过了 CWPA、HPD1、格式协商，拿到真实视频样本 | 时好时坏 |
-| Linux | **一次都没过 ping 交换**，`SYNC CWPA` 从未到达 | 三次真实首会话全部同一处停 |
+| Windows | **At least one frame every time**: past CWPA, HPD1 and format negotiation, real video samples received | Hit and miss |
+| Linux | **Never once past the ping exchange**; `SYNC CWPA` never arrives | All three real first sessions stopped at the same place |
 
-一根能让 Windows **每次**都走完协商的线，不太可能刚好让 Linux **每次**都死在最早的
-那一步。所以数据线是一个**已确认的干扰项**，但它解释不了这个定性差异。
+A cable that lets Windows finish negotiation **every time** is unlikely to make
+Linux die at the very first step **every time**. So the cable is a **confirmed
+confounder**, but it cannot explain this qualitative difference.
 
-**这条排除了「iPadOS 27 改了 Valeria 握手」**，也就是说问题不在协议本身，更不在
-`CaptureSession.cpp` / `QuickTimeSession.cpp`——那两个文件两平台**共用同一份**，
-Windows 上它们工作正常。差异只可能在 Linux 侧的传输环境里。
+**This rules out "iPadOS 27 changed the Valeria handshake"**: the problem is
+not in the protocol itself, still less in `CaptureSession.cpp` /
+`QuickTimeSession.cpp`, which are **one shared copy** on both platforms and
+work on Windows. The difference can only be in the Linux transport
+environment.
 
-于是范围收窄成两条：
+That narrowed it to two possibilities:
 
-1. **总线上还有谁。** Windows 走的是 AppleUsbFilter + libusb0 过滤驱动路径，AMDS 的
-   lockdown 会话与我们的采集**同时存在**——过滤驱动在底层，两边都能说话。Linux 上
-   `libusb_claim_interface` 是排他的，usbmuxd 被彻底挤出去（它甚至直接放弃设备）。
-   这正是那条 lockdown 假设，现在它是首选。
-2. **后端差异本身。** 上游 Windows 默认走 libusb0 过滤后端；代码注释也写了
-   「libusb1/UsbDk 需要显式 clear halt，libusb0 过滤后端历史上不需要」。
+1. **Who else is on the bus.** Windows uses the AppleUsbFilter + libusb0 filter
+   driver path, where AMDS's lockdown session and our capture **coexist**: the
+   filter driver sits underneath and both can talk. On Linux
+   `libusb_claim_interface` is exclusive and usbmuxd is pushed out entirely (it
+   even gives up the device). That is the lockdown hypothesis, now the leading
+   one.
+2. **The backend difference itself.** Upstream Windows defaults to the libusb0
+   filter backend; a code comment says "libusb1/UsbDk need an explicit clear
+   halt; the libusb0 filter backend historically did not".
 
-**下一步按成本排序，先做便宜的：**
+**Next steps ordered by cost, cheapest first:**
 
-1. **换一根数据线。** 零成本。既然线已经被确认不稳，那它污染的是两个平台的全部数据。
-   如果换线后 Linux 能收到 CWPA，上面所有推理都要重新过一遍——这件事宁可现在发现，
-   也不要在写完一套 lockdown 栈之后才发现。
-2. **Windows 上抓一份 USB trace。** 它会直接给出 ping 交换之后主机发了什么、
-   interface 1 上有没有 lockdown 流量。线不稳反而让它更有价值：trace 里能区分
-   「USB 链路层错误/stall」和「协议流程干净但缺了一步」，这两者的修法完全不同。
+1. **Try another cable.** Free. Since the cable is confirmed flaky, it taints
+   all data from both platforms. If Linux gets CWPA with another cable,
+   everything above needs rethinking, and better to find that out now than
+   after writing a lockdown stack.
+2. **Capture a USB trace on Windows.** It shows directly what the host sends
+   after the ping exchange and whether there is lockdown traffic on interface 1.
+   The flaky cable makes it more valuable, not less: a trace tells apart "USB
+   link-layer errors/stalls" and "a clean protocol flow missing a step", which
+   need entirely different fixes.
 
-#### 迭代成本
+#### Iteration cost
 
-**每做一次实验要重启一次设备**，这是当前真正的成本，也是为什么 teardown 必须修：只要
-会话能被干净关掉，每个开机周期就不再只有一次机会。
+**Every experiment needed a device restart**; that was the real cost at the
+time, and why teardown had to be fixed: once a session can be closed cleanly,
+each boot no longer offers only one attempt.
 
+The same command, the same clean starting point (`count=4`), usbmuxd masked the
+same way, `clear_halt` sent to both endpoints the same way, the claim
+succeeding the same way: **one run got a PING, the next got zero bytes**.
 
-同一条命令、同样干净的起点（`count=4`）、usbmuxd 同样 mask、`clear_halt` 同样两个端点
-都发、claim 同样成功——**一次收到 PING，下一次零字节**。
-
-| 运行 | 前置状态 | 方式 | set/claim 次数 | 结果 |
+| Run | Prior state | Method | set/claim count | Result |
 |---|---|---|---|---|
-| A | 刚重启设备 | cycle | 2 / 2 | **PING 到了**，状态进到 1 |
-| B | 重插数据线后 | cycle | 1 / 1 | 零字节 |
-| C | 主机侧端口复位后 | `--no-cycle` | 1 / 1 | 零字节 |
+| A | Device just restarted | cycle | 2 / 2 | **PING arrived**, state went to 1 |
+| B | After replugging the cable | cycle | 1 / 1 | Zero bytes |
+| C | After a host-side port reset | `--no-cycle` | 1 / 1 | Zero bytes |
 
-**唯一收到 PING 的一轮，是设备刚重启之后的第一次尝试。** 两次零字节都发生在同一个
-开机周期内、且此前当天已经开过 Valeria 会话。这条观测催生了上面那个已确认的结论。
+**The only round that got a PING was the first attempt right after a device
+restart.** Both zero-byte runs happened within the same boot, after a Valeria
+session had already been opened that day. This observation led to the confirmed
+conclusion above.
 
-#### 一个有用的副产品：主机侧端口复位让 claim 变可靠
+#### A useful by-product: a host-side port reset makes the claim reliable
 
-`echo 0 > /sys/bus/usb/devices/<port>/authorized` 再 `echo 1` 之后，采集配置虽然**仍然
-在**（`numcfg=5`），但活动配置回到 1，而且此时 `--no-cycle` **一次就 claim 成功**
-（`set_attempts=1 claim_attempts=1 configuration_was_set=yes`），完全不需要 0x52 循环。
+After `echo 0 > /sys/bus/usb/devices/<port>/authorized` and then `echo 1`, the
+capture configuration is **still there** (`numcfg=5`), but the active
+configuration goes back to 1, and `--no-cycle` then **claims on the first try**
+(`set_attempts=1 claim_attempts=1 configuration_was_set=yes`), with no 0x52
+loop at all.
 
-所以：**那套 180 秒的 disable/reset 等待对「拿到接口」不是必需的。** 这条对迭代速度
-很有价值——原来每次实验要付 180 秒，现在不用。
+So **the 180-second disable/reset wait is not needed to get the interface.**
+That matters a lot for iteration speed: every experiment used to cost 180
+seconds, and now it does not.
 
-同时它也再次确认了复位的边界：deauthorize/reauthorize 这种主机侧端口复位**也**清不掉
-采集配置。清不掉它的手段现在有四种被证否：拔插、主机端口复位、36 次被 ack 的
-`0x52 wIndex=0`、让 usbmuxd 去选普通配置。**只有重启设备有效。**
+It also reconfirms the limits of resetting: a host-side port reset like
+deauthorize/reauthorize **also** does not remove the capture configuration.
+Four ways of removing it are now disproven: replugging, a host port reset, 36
+acknowledged `0x52 wIndex=0` requests, and letting usbmuxd pick a normal
+configuration. **Only restarting the device works.**
 
-#### 关于「怎么复位」的事实更正
+#### A factual correction on "how to reset"
 
-早先记的「拔插数据线能让设备回到基础配置集」是**错的**。实测两台设备都是：
-**采集配置跨拔插存活**。唯一能让它消失的是 `0x52 wIndex=0`，而且该请求立刻回
-acknowledged，配置却要**一分钟量级**之后才真正消失。所以：
+The earlier note that "replugging the cable returns the device to its base set
+of configurations" **was wrong**. Measured on both devices: **the capture
+configuration survives replugging**. The only thing that makes it go away is
+`0x52 wIndex=0`, and that request is acknowledged immediately while the
+configuration only really disappears **on the order of a minute** later. So:
 
-- 拔插不是复位手段。
-- 每轮运行前的复位必须是「发 disable → 轮询等配置数掉回去」，工具里的等待上限
-  因此设为 180 秒。
+- Replugging is not a reset.
+- The reset before each run must be "send disable → poll until the
+  configuration count drops back", which is why the tool's wait is capped at
+  180 seconds.
 
-这条纠正很重要：它解释了之前多次「0x52 acknowledged 但没有重枚举」——那些运行
-里采集配置本就还在，wIndex=2 是空操作，于是从来没有窗口。
+This correction matters: it explains the many earlier "0x52 acknowledged but no
+re-enumeration" runs. In those runs the capture configuration was still there,
+so wIndex=2 was a no-op and there never was a window.
 
-P1 的构建结论：`src/Core` 的 5 个可移植翻译单元（Protocol / Media / CoreMedia / H264）
-在 GCC 16.2 与 Clang 22.1 下都能构建出 `libiPhoneMirror.Core.so`，`ctest` 3/3 通过
-（`OutputModeStateTests`、`UsbConfigurationRestorePolicyTests`、
-`DnsSdRegistrationPolicyTests`）。Windows 侧目标全部按平台裁剪，未做行为改动。
+P1 build result: the 5 portable translation units of `src/Core` (Protocol /
+Media / CoreMedia / H264) build `libiPhoneMirror.Core.so` with both GCC 16.2 and
+Clang 22.1, and `ctest` passes 3/3 (`OutputModeStateTests`,
+`UsbConfigurationRestorePolicyTests`, `DnsSdRegistrationPolicyTests`). All
+Windows-side targets are trimmed per platform, with no behavior changes.
 
-### WP5-A：libavcodec 视频解码器（已通过，无需设备）
+### WP5-A: libavcodec video decoder (passed, no device needed)
 
-`src/Core/src/Media/LinuxFFmpegVideoDecoder.{h,cpp}` 实现 `IVideoDecoder`，替换掉
-原 `LinuxMediaStubs.cpp` 里那个会抛 "not implemented yet" 的桩。那个文件已改名
-`LinuxMediaBackends.cpp`，现在只做平台选择；`materialize_gpu_frame` 单独拆到
-`LinuxSharedGpuFrame.cpp`，因为凡链接 `VideoFrameCopy.cpp` 的目标都需要它，而只有
-库需要那两个工厂——合在一起会把 PipeWire 拖进从不播音的工具里。
+`src/Core/src/Media/LinuxFFmpegVideoDecoder.{h,cpp}` implements `IVideoDecoder`,
+replacing the stub in the old `LinuxMediaStubs.cpp` that threw "not implemented
+yet". That file was renamed `LinuxMediaBackends.cpp` and now only chooses the
+platform; `materialize_gpu_frame` was split out into `LinuxSharedGpuFrame.cpp`,
+because every target linking `VideoFrameCopy.cpp` needs it while only the
+library needs the two factories, and combining them would drag PipeWire into
+tools that never play sound.
 
-三个不是库默认值的决定：
+Three decisions that are not the library defaults:
 
-- **切片线程，不用帧线程。** 帧线程用「延后几帧输出」换吞吐，而镜像的全部意义就是
-  桌上的屏幕和显示器上的窗口一起动。同理设了 `AV_CODEC_FLAG_LOW_DELAY`。
-- **Annex-B extradata。** 格式描述里的参数集本来就是一条条裸 NAL，libavcodec 的
-  H.264/HEVC 解码器接受起始码分隔的参数集流，所以不再去拼一个 avcC/hvcC——那只是
-  多一份可以写错的序列化。
-- **色彩以 QuickTime 格式描述为准。** libavcodec 解析出的 VUI 只填格式描述留空的
-  项，剩下的空缺套用与 Windows 解码器**逐条相同**的兜底（primaries→bt709、
-  transfer→bt709、matrix→`height >= 720 ? bt709 : bt601`、range→limited）。这样一帧
-  到渲染器时两个平台带的色彩元数据是同一套。
+- **Slice threads, not frame threads.** Frame threading trades "output a few
+  frames later" for throughput, and the whole point of mirroring is that the
+  screen on the desk and the window on the monitor move together. For the same
+  reason `AV_CODEC_FLAG_LOW_DELAY` is set.
+- **Annex-B extradata.** The parameter sets in the format description are plain
+  NAL units already, and libavcodec's H.264/HEVC decoders accept a parameter
+  set stream separated by start codes, so no avcC/hvcC is assembled; that would
+  just be one more serialization to get wrong.
+- **Color follows the QuickTime format description.** The VUI parsed by
+  libavcodec only fills what the format description leaves empty, and the
+  remaining gaps get the **same, item by item,** fallbacks as the Windows
+  decoder (primaries→bt709, transfer→bt709,
+  matrix→`height >= 720 ? bt709 : bt601`, range→limited). So a frame reaches
+  the renderer with the same color metadata on both platforms.
 
-输出格式按 `bit_depth_luma > 8 || bit_depth_chroma > 8` 选 P010 否则 NV12，和
-Windows 侧 `prefer_p010` 同一条判据。奇数宽高向下取偶（4:2:0 的色度寻址不到半个
-像素）；目前测到的 Apple 采集几何全是偶数，所以这只是防畸形流。
+The output format is P010 if `bit_depth_luma > 8 || bit_depth_chroma > 8`,
+otherwise NV12, the same criterion as `prefer_p010` on Windows. Odd widths and
+heights are rounded down to even (4:2:0 chroma cannot address half a pixel);
+every Apple capture geometry measured so far is even, so this only guards
+against malformed streams.
 
-#### 验收：与 ffmpeg 自己的输出逐字节相同
+#### Acceptance: byte-identical to ffmpeg's own output
 
-`src/Core/tools/LinuxDecodeProbe.cpp`（Linux 上总是构建，不需要设备、不改任何状态）
-读一个 MP4，把每个 `AVPacket` 直接喂给 `decode()`——**容器里的包本来就是长度前缀的
-AVCC 样本，和连上的 iPhone 发的是同一种形状**，所以这条路径就是采集路径。参数集从
-`avcC` 里取，对应格式描述里的参数集。libavformat 只链进这个工具，不进 Core：采集
-路径的样本来自 USB，库本身没有理由认识容器。
+`src/Core/tools/LinuxDecodeProbe.cpp` (always built on Linux, needs no device,
+changes no state) reads an MP4 and feeds each `AVPacket` straight to
+`decode()`. **Packets in the container are already length-prefixed AVCC
+samples, the same shape a connected iPhone sends**, so this path is the capture
+path. Parameter sets come from `avcC`, matching the parameter sets in the
+format description. libavformat is linked only into this tool, not into Core:
+on the capture path samples come from USB, and the library has no reason to
+know about containers.
 
-8 bit / NV12：
+8 bit / NV12:
 
 ```
 input                 : probe.mp4 1170x2532 depth=8 nalu_length_size=4 sps=1 pps=1
@@ -917,7 +1132,7 @@ first frame           : 1170x2532 stride=1170 bytes=4443660 format=nv12
 colour                : primaries=bt709 transfer=bt709 matrix=bt709 range=limited hdr=no
 ```
 
-10 bit / P010：
+10 bit / P010:
 
 ```
 input                 : p010.mp4 640x360 depth=10 nalu_length_size=4 sps=1 pps=1
@@ -927,38 +1142,43 @@ first frame           : 640x360 stride=1280 bytes=691200 format=p010
 colour                : primaries=bt709 transfer=bt709 matrix=bt601 range=limited hdr=no
 ```
 
-`bytes` 两边都对得上（`1170*2532*3/2` 与 `640*360*3`），`matrix=bt601` 正是
-`height < 720` 那条兜底在起作用。
+Both `bytes` values add up (`1170*2532*3/2` and `640*360*3`), and
+`matrix=bt601` is the `height < 720` fallback at work.
 
-最硬的一条证据是**逐字节比对**：
+The hardest evidence is a **byte-for-byte comparison**:
 
 ```sh
 ffmpeg -i probe.mp4 -pix_fmt nv12   -f rawvideo reference.nv12
 ffmpeg -i p010.mp4  -pix_fmt p010le -f rawvideo ref.p010
-cmp out.nv12 reference.nv12   # 相同（533,239,200 字节 / 120 帧）
-cmp out.p010 ref.p010         # 相同（20,736,000 字节 / 30 帧）
+cmp out.nv12 reference.nv12   # identical (533,239,200 bytes / 120 frames)
+cmp out.p010 ref.p010         # identical (20,736,000 bytes / 30 frames)
 ```
 
-两条都**完全相同**。这同时证明了解码、libswscale 的平面重排、以及紧凑打包的
-stride 计算都没有偏差——不是「看起来对」，是位级相同。
+Both are **identical**. That proves decoding, libswscale's plane rearrangement
+and the tightly packed stride calculation are all exact: not "looks right" but
+bit-identical.
 
-### WP5-C：VAAPI 硬件解码（已通过，无需设备）
+### WP5-C: VAAPI hardware decoding (passed, no device needed)
 
-同一个 `LinuxFFmpegVideoDecoder`，`DecoderPreference` 不是 `SoftwareCompatible` 时尝试
-VAAPI，否则走软解。
+The same `LinuxFFmpegVideoDecoder` tries VAAPI when `DecoderPreference` is not
+`SoftwareCompatible`, and decodes in software otherwise.
 
-**每一条失败路径都退回软解而不是抛异常**：Linux 上没有 render node、驱动不实现这个
-codec 都是正常状态，不是拒绝解码的理由。`decoder_acceleration()` 和
-`selected_decoder_is_hardware()` 报的是**实际拿到的**东西——`get_format` 回调如果发现
-libavcodec 没给出 `AV_PIX_FMT_VAAPI`，就把状态改回 `Software`，不会谎报硬件。
+**Every failure path falls back to software instead of throwing**: on Linux, no
+render node or a driver that does not implement the codec are normal states, not
+reasons to refuse decoding. `decoder_acceleration()` and
+`selected_decoder_is_hardware()` report **what was actually obtained**: if the
+`get_format` callback finds libavcodec did not offer `AV_PIX_FMT_VAAPI`, it
+switches the state back to `Software` rather than falsely reporting hardware.
 
-能力检测问 codec 自己（`avcodec_get_hw_config` + `AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX`）
-而不是猜：构建里可能根本没编 hwaccel，即使平台有 render node。
+Capability detection asks the codec itself (`avcodec_get_hw_config` +
+`AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX`) rather than guessing: the build may
+not include the hwaccel at all, even if the platform has a render node.
 
-VAAPI 帧在显存里，所以 `av_hwframe_transfer_data` 先取下来再做打包转换，并且补一次
-`av_frame_copy_props`——传输只搬像素不搬元数据，而色彩合并要读那些字段。
+VAAPI frames live in video memory, so `av_hwframe_transfer_data` downloads them
+before the packing conversion, followed by an `av_frame_copy_props`: the
+transfer moves pixels but not metadata, and color merging reads those fields.
 
-#### 验收：与软解**逐位相同**
+#### Acceptance: **bit-identical** to software decoding
 
 ```
 === software ===
@@ -971,37 +1191,51 @@ frames  : 120        first frame : 1170x2532 stride=1170 bytes=4443660
 ```
 
 ```sh
-cmp sw.nv12 hw.nv12   # 完全相同（533,239,200 字节 / 120 帧）
+cmp sw.nv12 hw.nv12   # identical (533,239,200 bytes / 120 frames)
 ```
 
-H.264 解码在规范上是逐位确定的，所以「相同」是**应该**出现的结果；它同时验证了
-hwframe 下载路径、元数据补齐和打包转换都没有引入偏差。这也意味着 WP5-A 那次与
-`ffmpeg -pix_fmt nv12` 的逐字节比对结论对硬解路径同样成立。
+H.264 decoding is bit-exact by specification, so "identical" is the result that
+**should** appear; it also verifies that the hwframe download path, the metadata
+fix-up and the packing conversion add no error. It means WP5-A's byte-for-byte
+comparison with `ffmpeg -pix_fmt nv12` holds for the hardware path too.
 
-#### 尚未做的部分
-- HEVC 走的是同一套代码，但验收素材是 High 10 的 H.264：探针只解析 `avcC`，MP4 里
-  的 HEVC 参数集在 `hvcC` 里，要验 HEVC 得先给探针加 `hvcC` 解析。
+(Later, with FFmpeg 6.1, swscale's NV12→NV12 path turned out to zero the chroma
+plane, which gave a green picture on VAAPI; same-format frames are now copied
+row by row instead of going through swscale.)
 
-### WP5-B：PipeWire 音频渲染器（已通过，无需设备）
+#### Not done yet
+- HEVC uses the same code, but the acceptance material is High 10 H.264: the
+  probe only parses `avcC`, and HEVC parameter sets in MP4 live in `hvcC`, so
+  testing HEVC needs `hvcC` parsing in the probe first.
 
-`src/Core/src/Audio/LinuxPipeWireAudioRenderer.{h,cpp}` 实现 `IAudioRenderer`。
+### WP5-B: PipeWire audio renderer (passed, no device needed)
 
-**队列决策不重写**：容量、startup / high-water 阈值、丢弃计划全部来自 WP1 抽出的
-`Audio/PcmBufferPolicy.h`——那次抽取的目的就是让两个平台对「迟到的包」「超大的包」
-做同样的判断。本文件里属于本地的只有环形缓冲的 memcpy 机械动作和 PipeWire 管线。
+`src/Core/src/Audio/LinuxPipeWireAudioRenderer.{h,cpp}` implements
+`IAudioRenderer`.
 
-增益也刻意对齐：同样的 1/10000 单位、同样在一个输出缓冲内做线性斜坡，所以调音量和
-静音切换在两个平台听起来一样，不会咔哒。**没有**走会话管理器的音量控制——那会让
-播放行为取决于装的是哪个管理器。
+**The queue decisions are not rewritten**: capacity, the startup / high-water
+thresholds and the drop plan all come from `Audio/PcmBufferPolicy.h`, extracted
+in WP1 precisely so that both platforms judge "late packets" and "oversized
+packets" the same way. The only local parts of this file are the ring buffer's
+memcpy mechanics and the PipeWire pipeline.
 
-格式只offer一种：`checked_wasapi_buffer_layout` 已经把可接受集合限定成交错的有符号
-PCM16，对应 `SPA_AUDIO_FORMAT_S16_LE`，没有第二种可谈。
+Gain is deliberately aligned too: the same 1/10000 units and the same linear
+ramp within one output buffer, so volume changes and muting sound the same on
+both platforms, without clicks. It does **not** use the session manager's
+volume control, which would make playback depend on which manager is
+installed.
 
-#### 验收：`src/Core/tools/LinuxAudioProbe.cpp`
+Only one format is offered: `checked_wasapi_buffer_layout` already limits the
+acceptable set to interleaved signed PCM16, i.e. `SPA_AUDIO_FORMAT_S16_LE`;
+there is nothing else to negotiate.
 
-按设备发包的粒度（512 帧）实时推 440 Hz 正弦，读回计数器。判据是
-`rendered_frames` 在涨而 underrun 为 0——只有 PipeWire 图真的在从这个渲染器的环里
-取数据才可能这样，所以一次跑过就同时覆盖了连接、格式协商和 process 回调。
+#### Acceptance: `src/Core/tools/LinuxAudioProbe.cpp`
+
+Pushes a 440 Hz sine in real time at the device's packet size (512 frames) and
+reads back the counters. The criterion is that `rendered_frames` grows while
+underruns stay at 0, which can only happen if the PipeWire graph really pulls
+data from this renderer's ring, so one run covers the connection, format
+negotiation and the process callback.
 
 ```
 format                : 44100 Hz 2 ch s16le packet=512 frames
@@ -1009,49 +1243,64 @@ while streaming       : active=yes queued=3303 rendered=127976 dropped=1329 unde
 while streaming       : active=yes queued=3482 rendered=349064 dropped=734  underruns=0   ← 8 s
 ```
 
-**`dropped` 不是缺陷，而且已经验证过**：8 秒那轮的音频量是 3 秒的 2.7 倍，丢弃数却
-更少（734 < 1329）。丢弃不随时长增长，说明它全部发生在启动瞬间——PipeWire 协商流的
-那几十毫秒里 `process` 还没被调用，环先被填过 high-water（4096 帧），共享策略按设计
-丢掉了积压而不是把延迟一直背着。之后稳态是 0 丢弃 0 underrun，队列稳定在 3.3–3.5 k
-帧（约 75–79 ms）。
+**`dropped` is not a defect, and this was verified**: the 8-second run pushed
+2.7 times as much audio as the 3-second one, yet dropped less (734 < 1329).
+Drops not growing with duration means they all happen at startup: during the
+few tens of milliseconds while PipeWire negotiates the stream, `process` has
+not been called yet, the ring fills past high-water (4096 frames), and the
+shared policy drops the backlog by design rather than carrying the latency
+forever. After that the steady state has 0 drops and 0 underruns, with the
+queue stable at 3.3–3.5 k frames (about 75–79 ms).
 
-#### 与 WASAPI 的一处已知差异
+#### One known difference from WASAPI
 
-WASAPI 侧拿不到输出端点时构造就失败，采集会话据此关掉音频。PipeWire 的
-`pw_stream_connect` 是异步的：没有守护进程时它照样返回成功，之后状态转到
-`PW_STREAM_STATE_ERROR`。所以这里**不**在构造函数里等——那需要凭空定一个超时常数。
-错误状态会写日志，`stats().active` 是给上层的真实信号。这是差异，不是等价实现。
+On WASAPI, construction fails when no output endpoint is available, and the
+capture session turns audio off accordingly. PipeWire's `pw_stream_connect` is
+asynchronous: with no daemon it still returns success and later moves to
+`PW_STREAM_STATE_ERROR`. So the constructor does **not** wait here, which would
+need an arbitrary timeout constant. The error state is logged, and
+`stats().active` is the real signal for upper layers. This is a difference, not
+an equivalent implementation.
 
-#### 一个留给星翼拍板的选项
+#### An option left for Xingyi to decide
 
-环形缓冲的 memcpy 机械动作现在在 WASAPI 与 PipeWire 两份文件里各有一份（各约
-15 行；所有*决策*逻辑已经共享）。要彻底去重就得把环本身从 `WasapiRenderer` 里抽出来，
-那不是「接口抽取」而是搬状态，属于对上游文件的结构性改动，需要 Windows CI 复验。
-**没有擅自做。** 现状是可接受的重复量。
+The ring buffer's memcpy mechanics now exist once in each of the WASAPI and
+PipeWire files (about 15 lines each; all *decision* logic is already shared).
+Removing the duplication entirely would mean extracting the ring itself from
+`WasapiRenderer`, which is not "interface extraction" but moving state: a
+structural change to an upstream file that would need Windows CI to recheck.
+**It was not done unasked.** The current amount of duplication is acceptable.
 
-### WP5-D 第一步：libplacebo 预览渲染器（已通过，无需设备、无需窗口）
+### WP5-D step one: libplacebo preview renderer (passed, no device or window needed)
 
-`src/Core/src/Media/LinuxPlaceboRenderer.{h,cpp}`：把 `DecodedFrame` 变成显示就绪的
-RGBA，这是取代 Windows D3D11 预览的那一半。
+`src/Core/src/Media/LinuxPlaceboRenderer.{h,cpp}`: turns a `DecodedFrame` into
+display-ready RGBA, the half that replaces the Windows D3D11 preview.
 
-**第一步刻意停在「渲染出来、主机能读回」**。把图像导出成 dmabuf、再配上 Vulkan 信号量
-交给 Avalonia 导入，是第二步，而且它属于那个要导入它的窗口（WP6）。分开的好处是：
-色彩管线可以**单独**验证，不需要窗口、不需要设备。
+**Step one deliberately stops at "rendered, and the host can read it back".**
+Exporting the image as a dmabuf with Vulkan semaphores for Avalonia to import is
+step two, and it belongs to the window that imports it (WP6). Keeping them
+apart means the color pipeline can be verified **on its own**, with no window
+and no device.
 
-帧是紧凑打包的半平面缓冲，所以两个平面各上传成一张纹理，再用 `pl_frame` 的
-plane/component 模型描述给 libplacebo。色彩描述直接来自帧，不让 libplacebo 猜——把
-`VideoColorDescription` 一路带到这里就是为了这个：**同一份元数据同时驱动这里的 GPU
-路径和 `VideoFrameCopy.cpp` 里的 CPU 路径**，于是两者可以互相校验。
+Frames are tightly packed semi-planar buffers, so each plane is uploaded as a
+texture and described to libplacebo with `pl_frame`'s plane/component model.
+The color description comes straight from the frame instead of letting
+libplacebo guess; that is why `VideoColorDescription` is carried all the way
+here: **the same metadata drives both the GPU path here and the CPU path in
+`VideoFrameCopy.cpp`**, so each can check the other.
 
-P010 的 10 位有效数据在每个 16 位字的高端，所以显式告诉 libplacebo
-`sample_depth=16, color_depth=10, bit_shift=6`，否则它会当成 16 位信号。缩放用
-`pl_rect2df_aspect_copy` 做 letterbox 而不是拉伸——手机的宽高比就是重点。
+P010's 10 significant bits sit at the top of each 16-bit word, so libplacebo is
+told explicitly `sample_depth=16, color_depth=10, bit_shift=6`; otherwise it
+would treat it as a 16-bit signal. Scaling uses `pl_rect2df_aspect_copy` to
+letterbox rather than stretch: the phone's aspect ratio is the point.
 
-#### 验收：与两个独立参考同时对得上
+#### Acceptance: agreeing with two independent references
 
-`src/Core/tools/LinuxRenderProbe.cpp` 读一帧裸 NV12（**输入正是 `LinuxDecodeProbe` 的
-输出，那份已经和 ffmpeg 逐字节相同**，所以这个工具测的确实是 GPU 色彩管线而不是解码器），
-渲染、读回、逐像素与本项目自己的 `convert_yuv_to_sdr` 比较：
+`src/Core/tools/LinuxRenderProbe.cpp` reads one raw NV12 frame (**the input is
+exactly `LinuxDecodeProbe`'s output, which is already byte-identical to
+ffmpeg**, so this tool really tests the GPU color pipeline, not the decoder),
+renders it, reads it back, and compares it pixel by pixel with this project's
+own `convert_yuv_to_sdr`:
 
 ```
 device                : NVIDIA GeForce RTX 4060 Laptop GPU
@@ -1060,29 +1309,40 @@ vs CPU colour maths   : mean=0.873 worst=163 at (1147,1256)
 verdict               : PASS
 ```
 
-再与 ffmpeg 的 RGB 转换独立对一次（抽样网格）：`mean=0.953 worst=91`。
+And independently against ffmpeg's RGB conversion (on a sampling grid):
+`mean=0.953 worst=91`.
 
-**`worst` 大而 `mean` 小于一个通道步进，正是 4:2:0 该有的样子**：libplacebo 做色度插值，
-CPU 参考取同位采样，硬色边上必然差得多，平坦区域则几乎一致。判据设在
-mean ≤ 1 个通道步进，因为超过它就意味着两边对色彩描述的理解不同，而不只是插值不同。
+**A large `worst` with a `mean` below one channel step is exactly what 4:2:0
+should look like**: libplacebo interpolates chroma while the CPU reference uses
+co-sited samples, so hard color edges inevitably differ a lot while flat areas
+nearly match. The criterion is mean ≤ 1 channel step, because exceeding it would
+mean the two sides understand the color description differently, not just
+interpolate differently.
 
-肉眼复核了产出的 PPM：`testsrc2` 的色条顺序正确（红/绿/黄/蓝/洋红/青）、斜扫线连续无
-撕裂、左上角时间码在**上方**（没有 S3 那个垂直镜像问题）、1170×2532 竖屏比例正确。
+The output PPM was checked by eye: `testsrc2`'s color bars are in the right
+order (red/green/yellow/blue/magenta/cyan), the diagonal sweep is continuous
+without tearing, the timecode is at the top left (no vertical mirroring like in
+S3), and the 1170×2532 portrait proportions are right.
 
-#### 第二步：导出内存 FD 与双向信号量（已通过）
+#### Step two: exported memory FD and two-way semaphores (passed)
 
-`ExportedSurface` 给出外部 Vulkan 导入方需要的全部东西：内存 FD、**两个**信号量 FD、
-`VkFormat`、分配大小与偏移。FD 的所有权留在渲染器手里，生命周期跟着它；导入方要更长的
-生命周期就自己 `dup()`。
+`ExportedSurface` provides everything an external Vulkan importer needs: the
+memory FD, **two** semaphore FDs, the `VkFormat`, and the allocation size and
+offset. The renderer keeps ownership of the FDs and they live as long as it
+does; an importer that needs them longer `dup()`s them itself.
 
-**两个方向的信号量是关键**，不是一个：`render_completed` 由渲染器发信、导入方等它之后
-才采样；`available` 由导入方发信、渲染器等它之后才再动这张图。少了任何一个，导入方都会
-采到画了一半的图。
+**Semaphores in both directions are the key**, not just one:
+`render_completed` is signaled by the renderer, and the importer waits for it
+before sampling; `available` is signaled by the importer, and the renderer waits
+for it before touching the image again. Without either one, the importer would
+sample a half-drawn image.
 
-平台不支持导出时（`export_caps.tex/sync` 不含 `PL_HANDLE_FD`）**不当致命错误**：
-`exported_surface().valid == false`，读回路径照常工作。诚实报告比假装成功有用。
+When the platform cannot export (`export_caps.tex/sync` lacks `PL_HANDLE_FD`),
+it is **not treated as fatal**: `exported_surface().valid == false`, and the
+read-back path works as usual. Honest reporting is more useful than pretending
+to succeed.
 
-本机实测：
+Measured on this machine:
 
 ```
 exported surface      : memory_fd=65 done_fd=66 free_fd=67 vk_format=37 size=12124160 offset=0
@@ -1090,37 +1350,48 @@ vs CPU colour maths   : mean=0.873 worst=163 at (1147,1256)
 verdict               : PASS
 ```
 
-`vk_format=37` 即 `VK_FORMAT_R8G8B8A8_UNORM`；分配大小 12,124,160 大于
-1170×2532×4 = 11,849,760，是行距/平铺对齐的正常结果。
+`vk_format=37` is `VK_FORMAT_R8G8B8A8_UNORM`; the allocation of 12,124,160 bytes
+is larger than 1170×2532×4 = 11,849,760, the normal result of row pitch/tiling
+alignment.
 
-**并且加了导出之后读回结果与之前那一轮逐字节相同**——导出没有扰动渲染路径。这是这一步
-能拿到的最强验证；真正把 FD 导入窗口是 WP6 的事。
+**And with export added, the read-back result is byte-identical to the previous
+run**: exporting did not disturb the rendering path. That is the strongest
+verification available at this step; actually importing the FD into a window is
+WP6's job.
 
-CI 只**构建**不运行它：托管 runner 没有可用 GPU，而
-`make_placebo_preview_renderer` 在那种情况下抛异常而不是假装成功。
+CI only **builds** it without running it: hosted runners have no usable GPU,
+and `make_placebo_preview_renderer` throws in that case rather than pretending
+to succeed.
 
-### WP6 第一步：预览 C ABI（已通过，无需设备）
+### WP6 step one: preview C ABI (passed, no device needed)
 
-`src/Core/include/iPhoneMirror/LinuxPreviewApi.h` + `src/Core/src/LinuxPreviewApi.cpp`。
+`src/Core/include/iPhoneMirror/LinuxPreviewApi.h` + `src/Core/src/LinuxPreviewApi.cpp`.
 
-**为什么是新头文件而不是往 `CoreApi.h` 里加。** 共享头里的预览 API 是 HWND 形状的
-（`im_attach_preview_window(void* hwnd)`），而这个形状在 Linux 上没有诚实的实现——D1
-定的模型是把**导出的 Vulkan 图像**交给窗口，不是给窗口一个原生句柄让它自己画。加上
-「Linux 后端一律新增文件」这条规则，共享头的 `ApiVersion` 和现有接口面因此一行未动。
+**Why a new header instead of adding to `CoreApi.h`.** The preview API in the
+shared header is HWND-shaped (`im_attach_preview_window(void* hwnd)`), and that
+shape has no honest implementation on Linux: the model decided in D1 hands the
+window **an exported Vulkan image**, not a native handle for it to draw into.
+Together with the rule that "Linux backends are always new files", this leaves
+the shared header's `ApiVersion` and existing interface untouched.
 
-五个导出：`im_linux_preview_abi_size` / `_open` / `_close` / `_describe` /
-`_present_nv12`。**尺寸自校验是从 S3 那次教训来的**——那次托管侧结构体比 native 小
-144 字节，`pms_describe` 静默越界写；现在托管侧启动时先比对 `abi_size`，不一致就明确
-报错退出，而不是踩内存。
+Five exports: `im_linux_preview_abi_size` / `_open` / `_close` / `_describe` /
+`_present_nv12`. **The self-checked size comes from the S3 lesson**: there the
+managed struct was 144 bytes smaller than the native one and `pms_describe`
+silently wrote out of bounds. Now the managed side compares `abi_size` at
+startup and exits with a clear error on a mismatch instead of corrupting
+memory.
 
-`im_linux_preview_present_nv12` 是为了让这层能在采集会话接上渲染器之前就被验证；真正
-的流式路径会直连渲染器，不走这个调用。
+`im_linux_preview_present_nv12` exists so this layer could be verified before
+the capture session was connected to the renderer; the real streaming path goes
+straight to the renderer and does not use this call.
 
-#### 验收：走导出符号，而不是 C++ 接口
+#### Acceptance: through the exported symbols, not the C++ interface
 
-`src/Core/tools/LinuxPreviewAbiProbe.cpp` 只 include 那个头、只链 `iPhoneMirror.Core`，
-调的是导出的 C 入口——ABI 可以在 C++ 接口不出错的地方出错，所以必须这样测。喂的是
-**真机采到的那一帧**（`LinuxDecodeProbe` 写出的裸 NV12）：
+`src/Core/tools/LinuxPreviewAbiProbe.cpp` includes only that header, links only
+`iPhoneMirror.Core`, and calls the exported C entry points: an ABI can be wrong
+where the C++ interface is fine, so it has to be tested this way. It is fed
+**the frame captured from the real device** (the raw NV12 written by
+`LinuxDecodeProbe`):
 
 ```
 abi size              : library=48 caller=48 match
@@ -1131,28 +1402,33 @@ present               : ok (0)
 verdict               : PASS
 ```
 
-`nm -D` 确认五个符号都以默认可见性导出。
+`nm -D` confirms all five symbols are exported with default visibility.
 
-### WP6 第二步：Avalonia 最小外壳（导入已通，画面未上屏）
+### WP6 step two: minimal Avalonia shell (import works, picture not yet on screen)
 
-`src/LinuxShell/`：独立的 Avalonia 12.1.1 工程，不进 `build.ps1`、无解决方案条目，
-Windows 构建不受影响。P/Invoke 那五个导出，用 `ICompositionGpuInterop` 导入。
+`src/LinuxShell/`: a standalone Avalonia 12.1.1 project, not in `build.ps1` and
+with no solution entry, so the Windows build is unaffected. It P/Invokes those
+five exports and imports with `ICompositionGpuInterop`. (This prototype was
+later superseded by the Qt app in `src/LinuxApp`.)
 
-#### 修掉了一个真实的多 GPU 缺陷
+#### A real multi-GPU bug fixed
 
-第一次跑直接抛 `PlatformGraphicsContextLostException`，位置是
-`ServerCompositionDrawingSurface.PerformSanityChecks`——**导入成功，第一帧 present 时才失败**。
+The first run threw `PlatformGraphicsContextLostException` in
+`ServerCompositionDrawingSurface.PerformSanityChecks`: **the import succeeded
+and the first present failed**.
 
-原因是**设备不匹配**：Core 里的 libplacebo 自己挑 Vulkan 设备（本机挑了 NVIDIA），
-compositor 用的是另一个。**一个物理设备导出的图像不能被跑在另一个设备上的 compositor
-导入**，而这个错误只在 present 时才报，import 时不报。
+The cause was a **device mismatch**: libplacebo in Core picks its own Vulkan
+device (NVIDIA on this machine) while the compositor uses another. **An image
+exported by one physical device cannot be imported by a compositor running on
+another**, and that error is only reported at present, not at import.
 
-修法是把 compositor 的设备 UUID 一路传下去：`im_linux_preview_open` 多一个
-`const std::uint8_t* device_uuid` 参数 → `pl_vulkan_params.device_uuid`。托管侧从
-`_interop.DeviceUuid` 取。S3 spike 当初就是这么做的（`has_device_uuid` + `device_uuid[16]`），
-移到 Core 时漏掉了。
+The fix passes the compositor's device UUID all the way down:
+`im_linux_preview_open` gained a `const std::uint8_t* device_uuid` parameter →
+`pl_vulkan_params.device_uuid`. The managed side takes it from
+`_interop.DeviceUuid`. The S3 spike did this originally (`has_device_uuid` +
+`device_uuid[16]`); it was lost in the move to Core.
 
-改完之后窗口里的自诊断是：
+After the change the window's self-diagnosis reads:
 
 ```
 abi size: match
@@ -1161,45 +1437,60 @@ surface: 2360x1640 vk_format=37 size=15761408
 import image and semaphores: ok
 ```
 
-**导入这一段通了**，`PlatformGraphicsContextLostException` 不再出现。
+**The import works**, and `PlatformGraphicsContextLostException` no longer
+appears.
 
-#### 但画面还是黑的，这一步没完成
+#### But the picture was still black; this step was not done
 
-窗口是黑的，状态文字停在 `import image and semaphores: ok`，没有变成
-`presented N frames`。带 `--frames 30` 跑会挂住不退出（`timeout` 124 杀掉），说明
-**present 一次都没完成**。
+The window was black and the status text stayed at
+`import image and semaphores: ok` instead of becoming `presented N frames`.
+Running with `--frames 30` hung without exiting (killed by `timeout` with 124),
+meaning **not a single present completed**.
 
-#### 加了诊断之后定位到了：Core 从不发信 `render_completed`
+#### Diagnostics located it: Core never signaled `render_completed`
 
-给 `PresentAsync` 每个提前返回加了各自的诊断串、给
-`UpdateWithSemaphoresAsync` 包了 try/catch、并把状态同时打到 stdout（**composition
-visual 一开始 present 就把窗口盖住，屏幕上那行字恰好在有内容可报时变得读不到**）。
+Each early return in `PresentAsync` got its own diagnostic string,
+`UpdateWithSemaphoresAsync` was wrapped in try/catch, and the status was also
+printed to stdout (**the composition visual covers the window as soon as it
+presents, so the on-screen line becomes unreadable exactly when there is
+something to report**).
 
-结果 stdout 只有四行初始化信息，**之后什么都没有**——既没有 `presented N frames`，也没有
-`present skipped: ...`，也没有异常。即控制流进了 `PresentAsync` 但**没有从
-`await UpdateWithSemaphoresAsync` 回来**。这也解释了带 `--frames` 跑会挂住。
+stdout then showed only the four initialization lines and **nothing after**:
+no `presented N frames`, no `present skipped: ...`, no exception. Control flow
+entered `PresentAsync` but **never came back from
+`await UpdateWithSemaphoresAsync`**, which also explains the hang with
+`--frames`.
 
-原因是**信号量死锁，而且缺口在我们这边**：compositor 等 `render_completed` 被发信才敢
-采样，而 Core 的 `present()` 只做了 `pl_render_image`，**从来没有发信那个信号量**。
+The cause was **a semaphore deadlock, with the gap on our side**: the
+compositor waits for `render_completed` to be signaled before sampling, and
+Core's `present()` only did `pl_render_image` and **never signaled that
+semaphore**.
 
-S3 spike 是这么做的（`PlaceboSurfaceShim.c:626-636`）：渲染完之后
-`pl_vulkan_hold_ex`，把 `hold_params.semaphore.sem` 设成 `render_completed`——**是 hold
-这一步把图像交出去并发信**；下一帧开头再 `pl_vulkan_release_ex`（等 `available`）拿回来。
-我把导出搬进 Core 时只搬了「创建并导出信号量」，漏了「用 hold/release 驱动它们」。
+The S3 spike did it like this (`PlaceboSurfaceShim.c:626-636`): after rendering,
+`pl_vulkan_hold_ex` with `hold_params.semaphore.sem` set to `render_completed`:
+**the hold is what hands the image over and signals**; at the start of the next
+frame `pl_vulkan_release_ex` (waiting on `available`) takes it back. When I moved
+export into Core I moved only "create and export the semaphores" and missed
+"drive them with hold/release".
 
-所以 WP5-D2 那句「加了导出之后读回逐字节相同、没扰动渲染路径」是对的，但**不完整**：
-读回路径不需要 hold/release，导入路径需要。**只验证读回，验不出这个缺口。**
+So WP5-D2's statement that "with export added, read-back is byte-identical and
+the rendering path is undisturbed" was correct but **incomplete**: the read-back
+path does not need hold/release, the import path does. **Verifying only
+read-back cannot catch this gap.**
 
-下一步：在 `present()` 末尾加 `pl_vulkan_hold_ex`（signal = `render_completed`），在下一次
-`present()` 开头加 `pl_vulkan_release_ex`（wait = `available`），并且 `read_back_rgba` 要在
-持有期间先 release——否则读回会和 compositor 抢这张图。
+Next step at the time: add `pl_vulkan_hold_ex` (signal = `render_completed`) at
+the end of `present()` and `pl_vulkan_release_ex` (wait = `available`) at the
+start of the next `present()`, and make `read_back_rgba` release first while
+held, or read-back would fight the compositor for the image.
 
-#### 加上 hold/release 之后上屏通了
+#### With hold/release, the picture reached the screen
 
-`present()` 现在：开头 `pl_vulkan_release_ex`（等 `available`）把图像拿回来 → 渲染 →
-`pl_vulkan_hold_ex`（signal = `render_completed`）交出去。`read_back_rgba` 也先 release，
-否则读回会和 importer 抢同一张图。共享布局用 `VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL`，
-队列族 `VK_QUEUE_FAMILY_IGNORED`，和 S3 spike 一致。
+`present()` now: at the start `pl_vulkan_release_ex` (waiting on `available`)
+takes the image back → render → `pl_vulkan_hold_ex` (signal =
+`render_completed`) hands it over. `read_back_rgba` also releases first, or
+read-back would fight the importer for the same image. The shared layout is
+`VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL` with queue family
+`VK_QUEUE_FAMILY_IGNORED`, matching the S3 spike.
 
 ```
 abi size: match
@@ -1209,36 +1500,48 @@ import image and semaphores: ok
 presented 1 / 2 / 3 / 60 frames of 2360x1640
 ```
 
-**动画也验了**：换成有明显运动的 `testsrc2` 素材（斜扫线 + 帧号），间隔 4 秒各截一张图，
-两张不同；帧计数跑到 360（120 帧素材在循环）。窗口里能看到斜线在移动、叠加的
-`presented 299 frames of 1170x2532` 在跳。读回路径不受影响，`RenderProbe` 与
-`PreviewAbiProbe` 仍然 PASS。
+**Animation was checked too**: with `testsrc2` material that has obvious motion
+(a diagonal sweep + frame number), two screenshots 4 seconds apart differ, and
+the frame count reached 360 (the 120-frame material loops). In the window the
+diagonal line moves and the overlaid `presented 299 frames of 1170x2532` keeps
+changing. The read-back path is unaffected; `RenderProbe` and
+`PreviewAbiProbe` still PASS.
 
-#### 这一步放的是文件，不是设备——所以操作 iPad 画面不会变
+#### This step plays a file, not a device, so using the iPad does not change the picture
 
-`src/LinuxShell` 目前从裸 NV12 文件喂帧，**根本没有连设备**。星翼看到「能动但动的不是
-iPad 实时画面」是设计如此：这一步要证明的是「Core 渲染的图能被窗口绑定并显示」，把它和
-USB 采集解耦才能在没有设备时验证。
+At this point `src/LinuxShell` was fed from a raw NV12 file and **not connected
+to a device at all**. Xingyi seeing "it moves, but what moves is not the iPad's
+live screen" was by design: this step was meant to prove that "an image
+rendered by Core can be bound to a window and shown", and decoupling it from USB
+capture makes that verifiable without a device.
 
-（此外第一次看到的「定格」还有一层原因：当时放的是真机采的 300 帧 iPad 桌面，而那段
-桌面本来就是静止的，看起来自然像单帧。）
+(The "frozen" look the first time had another reason as well: what was playing
+then was 300 frames of the iPad home screen captured from the device, and that
+home screen was itself static, so it naturally looked like a single frame.)
 
-#### 已完成：`im_start_capture` 名副其实，真机画面进了窗口
+#### Done: `im_start_capture` lives up to its name; the real device's picture is in the window
 
-`LinuxCoreApi.cpp` 现在真的构造共享的 `CaptureSession` 并 `start(false)`
-（`use_usbdk` 恒为 false——UsbDk 是 Windows 后端，Linux 只会选到 LibUsb1），
-`im_stop_capture` 停它，`im_get_capture_status` 把 `Snapshot` 逐字段映射成
-`CaptureStatus`，`im_get_latest_video_timestamp` 报真实时间戳。
-`im_start_capture_with_options` 仍返回未实现，但理由改成「选项映射未做（P5b）」而不是
-「采集未做」——起会话却静默丢掉一半选项，正是这个文件拒绝报告的那种假成功。
+`LinuxCoreApi.cpp` now really constructs the shared `CaptureSession` and calls
+`start(false)` (`use_usbdk` is always false: UsbDk is a Windows backend, and
+Linux only ever picks LibUsb1); `im_stop_capture` stops it,
+`im_get_capture_status` maps `Snapshot` to `CaptureStatus` field by field, and
+`im_get_latest_video_timestamp` reports real timestamps.
+`im_start_capture_with_options` still returns not implemented, but the reason
+became "option mapping not done (P5b)" instead of "capture not done": starting a
+session while silently dropping half the options is exactly the kind of false
+success this file refuses to report.
 
-预览侧新增 `im_linux_preview_present_latest()`：从 `CaptureSession::next_render_frame()`
-的邮箱取最新帧直接 `present()`。跨翻译单元用 `LinuxCaptureBridge.h`，**返回帧而不是返回
-会话指针**——会话指针只在持锁期间有效，把裸指针递出去就是在等一次并发的
-`im_stop_capture` 变成 use-after-free。没有帧时返回 `DeviceNotFound` 而不是错误：握手和
-首个关键帧都要时间，按定时器轮询的调用方否则每个 tick 都会记一条失败。
+The preview side gained `im_linux_preview_present_latest()`: it takes the
+newest frame from `CaptureSession::next_render_frame()`'s mailbox and calls
+`present()` directly. It crosses translation units through
+`LinuxCaptureBridge.h`, **returning a frame rather than a session pointer**: the
+session pointer is only valid while the lock is held, and handing out a raw
+pointer is waiting for a concurrent `im_stop_capture` to turn into a
+use-after-free. With no frame it returns `DeviceNotFound` rather than an error:
+the handshake and the first key frame take time, and a caller polling on a timer
+would otherwise log a failure on every tick.
 
-实测（`src/LinuxShell --device <udid>`）：
+Measured (`src/LinuxShell --device <udid>`):
 
 ```
 capturing 00008122-000161993C98401C…
@@ -1247,80 +1550,106 @@ waiting for the first frame (250 polls)
 presented 1 / 2 / 3 / 60 / … / 5340 frames from 00008122-000161993C98401C
 ```
 
-期间设备状态 `numcfg=5 active=5`——`CaptureSession` 自己发了 0x52，Valeria-aware 的
-usbmuxd 自己选了配置 5。**星翼确认窗口里就是 iPad 的实时画面。**
+Meanwhile the device was at `numcfg=5 active=5`: `CaptureSession` sent 0x52
+itself and the Valeria-aware usbmuxd chose configuration 5 itself. **Xingyi
+confirmed the window showed the iPad's live screen.**
 
-#### 两个在这一步暴露的缺陷
+#### Two bugs this step exposed
 
-**一、32 位 `wchar_t` 的托管侧编码。** 第一次跑报
-`im_start_capture_ex returned -7: l`——错误信息只有一个字符。D2 决定在 Linux 上保留
-`wchar_t`，而 Linux 的 `wchar_t` 是 **32 位**，.NET 的宽字符串封送是 UTF-16，于是
-`libusb…` 被读成 `l` 就截断了，**传进去的序列号同样只剩一个字符**，所以设备找不到。
-新增 `Interop/NativeWide.cs` 用 `Encoding.UTF32` 手工封送两个方向。**这是 D2 在托管边界
-上的必然后果，之前没有任何调用方跨过这条边界所以没暴露。**
+**One: encoding 32-bit `wchar_t` on the managed side.** The first run reported
+`im_start_capture_ex returned -7: l`: the error message was a single character.
+D2 decided to keep `wchar_t` on Linux, where `wchar_t` is **32 bits**, while
+.NET marshals wide strings as UTF-16, so `libusb…` was read as `l` and cut off,
+and **the serial passed in was likewise down to one character**, so the device
+was not found. The new `Interop/NativeWide.cs` marshals both directions by hand
+with `Encoding.UTF32`. **This is an unavoidable consequence of D2 at the managed
+boundary; it had not shown up because no caller had crossed that boundary
+before.**
 
-**二、上下倒置。** 星翼一眼看出画面是倒的。Avalonia 的 importer 采样 Y 的方向与
-libplacebo 相反，S3 spike 当年用 `pl_swapchain_frame.flipped = true` 解决；我们不走
-swapchain，等价做法是把 target 的 crop 上下互换（`y0 > y1` 就是告诉 libplacebo 翻转）。
-**但这会让读回路径也翻转**，而 `RenderProbe` 是拿它和自顶向下的 CPU 参考比的——所以
-`read_back_rgba` 里把行序倒回来。改完 `RenderProbe` 仍是 `mean=0.873`，和翻转前一模一样，
-说明两处正好互相抵消。
+**Two: upside down.** Xingyi saw at a glance that the picture was upside down.
+Avalonia's importer samples Y in the opposite direction from libplacebo; the S3
+spike solved this with `pl_swapchain_frame.flipped = true`. We do not use a
+swapchain, so the equivalent is to swap the target crop's top and bottom
+(`y0 > y1` tells libplacebo to flip). **But that flips the read-back path too**,
+and `RenderProbe` compares it with a top-down CPU reference, so
+`read_back_rgba` reverses the row order back. After the change `RenderProbe` is
+still `mean=0.873`, exactly as before the flip, showing the two cancel out
+precisely.
 
-#### 转发接缝的记录（供后续参考）
+#### Notes on the forwarding seam (for later reference)
 
-原本以为剩下的只是把解码帧转发给渲染器。查过之后要修正这个判断。
+It was thought that all that remained was forwarding decoded frames to the
+renderer. After looking, that judgment needed correcting.
 
-**转发的接缝已经现成**：`CaptureSession::next_render_frame()` 返回一个不可变的
-latest-frame 邮箱（`std::shared_ptr<const media::DecodedFrame>`），注释写明「所有预览窗口
-读同一个邮箱，这里做破坏性 FIFO 会让多窗口渲染器拿到过期的 GPU 引用」。所以预览侧只要
-轮询它、拿到新帧就 `present()` 即可，不需要新的分发机制。
+**The forwarding seam already exists**: `CaptureSession::next_render_frame()`
+returns an immutable latest-frame mailbox
+(`std::shared_ptr<const media::DecodedFrame>`), and its comment says "every
+preview window reads the same mailbox; a destructive FIFO here would give
+multi-window renderers stale GPU references". So the preview side only has to
+poll it and `present()` each new frame; no new distribution mechanism is needed.
 
-**但 Linux 上还没有活的会话可轮询**：`LinuxCoreApi.cpp` 里 `im_start_capture` /
-`im_start_capture_ex` 仍然返回 `not_implemented(L"有线投屏", L"WP4/WP5")`，而无头工具是
-**直接驱动 `SessionProtocol`** 的，没走 `CaptureSession`。
+**But at the time there was no live session to poll on Linux**:
+`im_start_capture` / `im_start_capture_ex` in `LinuxCoreApi.cpp` still returned
+`not_implemented(L"wired mirroring", L"WP4/WP5")`, and the headless tool
+**drove `SessionProtocol` directly** without going through `CaptureSession`.
 
-所以 M1 最后一件事的实际内容是：**把已经各自验过的四块（USB claim、`SessionProtocol`
-握手、FFmpeg 解码器、libplacebo 渲染器）在 Linux 侧组装成一个真正的会话，让
-`im_start_capture` 名副其实**，然后预览侧轮询 `next_render_frame()`。这比「加一条转发」大，
-但每一块的行为都已经在真机或离线验过，属于组装而不是探索。
+So the real content of M1's last task was: **assemble the four pieces already
+verified separately (USB claim, the `SessionProtocol` handshake, the FFmpeg
+decoder, the libplacebo renderer) into a real session on Linux, so that
+`im_start_capture` lives up to its name**, then poll `next_render_frame()` from
+the preview side. That is bigger than "add one forwarding call", but every
+piece's behavior had been verified on a real device or offline, so it was
+assembly, not exploration.
 
-`im_linux_preview_present_nv12` 是这一步之前的临时入口，组装完成后流式路径直连渲染器，
-不再需要它。
+`im_linux_preview_present_nv12` was the interim entry point before this step;
+once assembled, the streaming path goes straight to the renderer and no longer
+needs it.
 
-### 打磨项与「反控」的现状
+### Polish items and the state of reverse control
 
-#### 环境报告现在会说明 usbmuxd 的要求
+#### The environment report now explains the usbmuxd requirement
 
-`LinuxEnvironmentProbe` 的 `Report` 多了 `ValeriaMuxSupport`（`Unknown` /
-`Verified` / `Rejected`），`describe()` 据此输出。这落实了「**检测并报告，不替换用户的
-守护进程**」那个决定——依据是 `IPhoneFilterDriverService.cs` 里那句
-"The WPF process intentionally never installs or mutates drivers."。
 
-**判定方式是观察而不是询问**：usbmuxd 的套接字协议不报版本号，所以能给出确定结论的只有
-一种情形——看到某台设备处于采集配置**而 usbmuxd 仍然连着它**就是共存的证明，反之
-（配置在、usbmuxd 没连）就是反证。目前 `Verified` / `Rejected` 的自动判定还没接上
-（`probe()` 不枚举配置数），所以实际输出走 `Unknown` 分支，把**要求**讲清楚：
+`LinuxEnvironmentProbe`'s `Report` gained `ValeriaMuxSupport` (`Unknown` /
+`Verified` / `Rejected`), and `describe()` reports on it. This carries out the
+decision to "**detect and report, do not replace the user's daemon**", based on
+the sentence in `IPhoneFilterDriverService.cs`:
+"The WPF process intentionally never installs or mutates drivers."
+
+**It is judged by observation, not by asking**: usbmuxd's socket protocol does
+not report a version, so only one situation gives a definite answer: seeing a
+device in the capture configuration **while usbmuxd is still connected to it**
+proves coexistence, and the opposite (configuration present, usbmuxd not
+connected) disproves it. The automatic `Verified` / `Rejected` judgment is not
+wired up yet (`probe()` does not enumerate configuration counts), so the actual
+output takes the `Unknown` branch and states the **requirement** clearly:
 
 ```
-有线采集要求 usbmuxd 支持 Valeria 配置（1.1.1 不行）；当前尚未观察到可判定的证据。
+Wired capture needs a usbmuxd that supports the Valeria configuration (1.1.1 does not); no conclusive evidence has been observed yet.
 ```
 
-要把自动判定接上，需要 `probe()` 同时读 libusb 的配置数和 usbmux 的 `ListDevices` 做
-关联——`LinuxDeviceManager` 已经在做这个合并，所以数据源是现成的。
+Wiring up the automatic judgment needs `probe()` to read both libusb's
+configuration count and usbmux's `ListDevices` and correlate them;
+`LinuxDeviceManager` already does that merge, so the data sources exist.
 
-#### 「启动时 drain」实测：正常路径不需要，问题只在非正常退出之后
+#### "Drain at startup" measured: the normal path does not need it; the problem only follows an abnormal exit
 
-连续两轮 `--device` 实测：第一轮只出 1 帧、第二轮 1200 帧。第一轮之前有一个被 `pkill`
-杀掉的实例——`pkill` 不给 `im_stop_capture` 运行的机会，所以下一次启动要额外花时间收拾。
-**正常 `im_stop_capture` 之后的连续会话没有这个问题**，所以这不是正常路径的缺陷，而是
-「进程被杀之后设备状态需要恢复」。真要做，做的是崩溃/被杀后的恢复，不是每次启动都 drain。
+Two `--device` runs back to back: the first produced only 1 frame, the second
+1200. Before the first there had been an instance killed with `pkill`, which
+gives `im_stop_capture` no chance to run, so the next start needs extra time to
+clean up. **Back-to-back sessions after a normal `im_stop_capture` do not have
+this problem**, so it is not a defect of the normal path but "device state needs
+recovering after the process is killed". If anything is done, it is recovery
+after a crash or kill, not a drain on every start.
 
-#### 反控可行性探针：BlueZ 这条路走得通（两项都实测通过）
+#### Reverse control feasibility probe: the BlueZ route works (both checks passed)
 
-勘查只能回答「能力位在不在」，回答不了「BlueZ 肯不肯让我们注册 HID 服务」——它内置的
-`input` 插件负责 HID **host** 角色，而且历史上对某些 SIG 保留 UUID 的 `GattManager1`
-注册是拒绝的。所以写了两个最小探针实测（`/tmp/hogp_probe.py`、`/tmp/adv_probe.py`，
-纯读+注册后立即注销，不改任何配置）：
+The survey could only answer "are the capability bits there", not "will BlueZ
+let us register an HID service": its built-in `input` plugin handles the HID
+**host** role, and historically it has refused `GattManager1` registrations for
+some SIG-reserved UUIDs. So two minimal probes were written to test it
+(`/tmp/hogp_probe.py`, `/tmp/adv_probe.py`: read-only plus register and
+immediately unregister, changing no configuration):
 
 ```
 RegisterApplication(00001812-0000-1000-8000-00805f9b34fb): ACCEPTED
@@ -1328,145 +1657,173 @@ RegisterAdvertisement(peripheral, appearance=mouse):       ACCEPTED
 UnregisterAdvertisement: ok
 ```
 
-环境侧的能力位也齐：
+The environment's capability bits are all there too:
 
-| 项 | 实测 |
+| Item | Measured |
 |---|---|
-| BlueZ | 5.87，`bluetooth.service` active |
-| 适配器 | `hci0`，`org.bluez.GattManager1` 与 `org.bluez.LEAdvertisingManager1` 都在 |
-| 控制器 supported settings | 含 `le` 与 `advertising`（即支持 peripheral 角色） |
-| 广播实例 | `SupportedInstances=12`，当前占用 0 |
-| 托管侧依赖 | `python-dbus 1.4.0` + PyGObject 可用；BlueZ 另带 `btgatt-server`/`gatt-service` 可作对照 |
+| BlueZ | 5.87, `bluetooth.service` active |
+| Adapter | `hci0`, with both `org.bluez.GattManager1` and `org.bluez.LEAdvertisingManager1` |
+| Controller supported settings | Include `le` and `advertising` (i.e. the peripheral role is supported) |
+| Advertising instances | `SupportedInstances=12`, 0 in use |
+| Managed-side dependencies | `python-dbus 1.4.0` + PyGObject available; BlueZ also ships `btgatt-server`/`gatt-service` for comparison |
 
-**结论：反控走 BlueZ HOGP 可行，不需要重新设计方案。** 这是动手前最该先确认的那件事，
-现在确认了。
+**Conclusion: reverse control through BlueZ HOGP is feasible and needs no
+redesign.** This was the first thing to confirm before starting, and it is
+confirmed.
 
-`Appearance` 用 `0x03C2`（Mouse）而不是随便填——iOS 会按 appearance 过滤它愿意配对的
-HID 外设，这个字段不是装饰。
+`Appearance` is `0x03C2` (Mouse), not an arbitrary value: iOS filters the HID
+peripherals it is willing to pair by appearance, so the field is not
+decoration.
 
-剩下的未知已经不在「能不能做」而在「iOS 怎么反应」：辅助触控是否需要在 iPad 上手动打开、
-坐标系与旋转的映射（`BluetoothMouseOrientationMapper` 那 68 行正是为此存在）、以及配对
-流程要不要用户交互。这些都是真机闸门，到时候需要星翼配合配对一次。
+The remaining unknowns were no longer "can it be done" but "how does iOS react":
+whether AssistiveTouch has to be turned on by hand on the iPad, how coordinates
+and rotation map (the 68 lines of `BluetoothMouseOrientationMapper` exist for
+exactly this), and whether pairing needs user interaction. These are
+real-device gates, needing Xingyi to pair once.
 
-#### 反控底座已经跑起来了（BlueZ HOGP，无需 iPad）
+#### The reverse control base runs (BlueZ HOGP, no iPad needed)
 
-`src/LinuxShell/Services/` 下四个文件：
+Four files under `src/LinuxShell/Services/`:
 
-- `BluezInterfaces.cs` / `GattObject.cs` / `GattNodes.cs`——BlueZ 期望一个 GATT 应用
-  **导出**的那些 D-Bus 对象。**BlueZ 的模型和 WinRT 是反的**：WinRT 是请 provider 帮你
-  创建 characteristic，BlueZ 是你导出对象、它自己来遍历。
-- `BluezHidService.cs`——注册 HID 服务（0x1812）+ Report Map + HID Information +
-  HID Control Point + 四个 Report（各带 Report Reference 描述符），然后注册 peripheral
-  广播。
-- `HidReportMap.cs`——报告描述符。
+- `BluezInterfaces.cs` / `GattObject.cs` / `GattNodes.cs`: the D-Bus objects
+  BlueZ expects a GATT application to **export**. **BlueZ's model is the
+  reverse of WinRT's**: in WinRT you ask a provider to create characteristics
+  for you; in BlueZ you export objects and it walks them itself.
+- `BluezHidService.cs`: registers the HID service (0x1812) + Report Map + HID
+  Information + HID Control Point + four Reports (each with a Report Reference
+  descriptor), then registers a peripheral advertisement.
+- `HidReportMap.cs`: the report descriptor.
 
-实测（`--hid-probe`，不需要 iPad）：
+Measured (`--hid-probe`, no iPad needed):
 
 ```
 bluez hid register : ok
 diagnostic         : advertising as "iPhoneMirror Linux" on /org/bluez/hci0
 ```
 
-而且从 BlueZ 那一侧核对过，不是只看我们自己的返回值：
+And checked from BlueZ's side, not just from our own return values:
 
 ```
-运行期间  ActiveInstances: 1
-拆除之后  ActiveInstances: 0
+while running   ActiveInstances: 1
+after teardown  ActiveInstances: 0
 ```
 
-**注意这和之前那两个 Python 探针不是一回事**：探针问的是「BlueZ 会不会接受**任何**这样的
-应用」，这一步问的是「**我们自己的** D-Bus 对象树对不对」。
+**Note that this is not the same as the two Python probes**: the probes asked
+"will BlueZ accept **any** such application"; this step asks "is **our own**
+D-Bus object tree right".
 
-##### 两个踩到的坑
+##### Two pitfalls hit
 
-**Tmds.DBus 要求 D-Bus 接口是 `public`。** 一开始声明成 `internal`，运行时报
+**Tmds.DBus requires D-Bus interfaces to be `public`.** They were first
+declared `internal`, and at run time it reported
 `TypeAccessException: ... GattServiceNodeAdapter.StartWatchingSignals() to access
-type IGattService1 failed`——它在动态程序集里生成适配器，访问不到 `internal` 类型。
+type IGattService1 failed`: it generates adapters in a dynamic assembly, which
+cannot reach `internal` types.
 
-**`Tmds.DBus 0.21.2` 有已知高危漏洞**（GHSA-xrw6-gwf8-vvr9），NuGet audit 直接把它变成
-编译错误（本项目开了 `TreatWarningsAsErrors`）。换成当前版 `0.95.1` 后干净。
+**`Tmds.DBus 0.21.2` has a known high-severity vulnerability**
+(GHSA-xrw6-gwf8-vvr9), and NuGet audit turns it straight into a build error
+(this project has `TreatWarningsAsErrors` on). Switching to the current `0.95.1`
+is clean.
 
-##### 复用与重复的边界
+##### Where reuse ends and duplication begins
 
-那五个**零 `using`** 的纯 C# 文件用 `<Compile Include="../App/Services/...">` **链接编译，
-不复制**，所以两个平台不会漂移。`BluetoothClientInfo.cs` 故意没链——它引了 WPF 工程的
-localization。
+The five pure C# files with **zero `using`s** are **compiled by link, not
+copied**, with `<Compile Include="../App/Services/...">`, so the two platforms
+cannot drift apart. `BluetoothClientInfo.cs` is deliberately not linked: it
+references the WPF project's localization.
 
-`HidReportMap.Descriptor` 是 `BluetoothHidMouseService.ReportMap` 的**副本**，这一处是
-重复而不是链接，理由写在文件头：WPF 工程在 Linux 上编不了，把它抽出来就等于**改一个本侧
-无法编译验证的文件**。那次抽取应该是一个由 Windows CI 验证的独立改动。
+`HidReportMap.Descriptor` is a **copy** of `BluetoothHidMouseService.ReportMap`;
+this one is duplicated rather than linked, for the reason given in the file
+header: the WPF project does not build on Linux, and extracting it would mean
+**changing a file this side cannot build to verify**. That extraction should be
+a separate change verified by Windows CI.
 
-##### 真机实测：iOS 接受了这套描述符，四个报告全部被订阅
+##### Real device: iOS accepted the descriptors and subscribed to all four reports
 
-星翼在 iPad 上配对成功。BlueZ 侧：
+Xingyi paired the iPad successfully. On BlueZ's side:
 
 ```
 dev_77_D2_EB_76_9A_75  name="iPad (3)"  paired=true  connected=true
 ```
 
-而**决定性的判据不是配对成功，是订阅**——配上蓝牙只说明 iOS 认了这台设备，订阅才说明它
-解析了我们的报告映射并启用了通知：
+And **the decisive criterion is not pairing but subscription**: pairing only
+shows iOS recognized the device; subscription shows it parsed our report map and
+enabled notifications:
 
 ```
-report 1: subscribed — iOS has attached to the HID service   ← 键盘
-report 2: subscribed                                          ← 鼠标
-report 4: subscribed                                          ← Consumer
-report 5: subscribed                                          ← 导航
+report 1: subscribed — iOS has attached to the HID service   ← keyboard
+report 2: subscribed                                          ← mouse
+report 4: subscribed                                          ← consumer
+report 5: subscribed                                          ← navigation
 ```
 
-**四个输入报告全部订阅**，说明整份报告描述符被 iOS 完整接受，不只是其中一部分。
+**All four input reports were subscribed**, so iOS accepted the whole report
+descriptor, not just part of it.
 
-然后发真报告（`--hid-test`，鼠标画方框）：
+Then real reports were sent (`--hid-test`, the mouse drawing a square):
 
 ```
 subscribed — moving the pointer in a square
 done: 800 mouse reports sent
 ```
 
-HOGP 的报告值里**不含 report ID**——ID 由 Report Reference 描述符携带，所以鼠标载荷是
-6 字节：按钮、X（16 位有符号）、Y、滚轮。这一点搞错的话 iOS 会静默丢弃报告。
+HOGP report values **do not contain the report ID**: the ID is carried by the
+Report Reference descriptor, so the mouse payload is 6 bytes: buttons, X
+(signed 16-bit), Y, wheel. Get this wrong and iOS silently drops the reports.
 
-##### 反控通了：指针在 iPad 上动起来了
+##### Reverse control works: the pointer moves on the iPad
 
-星翼确认指针在动。**让它从「订阅了但没反应」变成「真的动」的是两处，都是照着 Windows
-那份实现对出来的**，不是猜的：
+Xingyi confirmed the pointer moves. **Two things took it from "subscribed but
+nothing happens" to "really moves", both found by comparing against the Windows
+implementation**, not guessed:
 
-**一、Protocol Mode 特征（0x2A4E）缺失。** `BluetoothHidMouseService` 里有
-`DefaultProtocolMode = [0x01]`（Report 模式）并把它作为一个可读可写的特征发布出去。
-我们原来没有这个特征——iOS 订阅了报告，但**没有东西可读来确定这些报告是 boot 模式还是
-report 模式**，于是报告没有意义。
+**One: the Protocol Mode characteristic (0x2A4E) was missing.**
+`BluetoothHidMouseService` has `DefaultProtocolMode = [0x01]` (Report mode) and
+publishes it as a readable and writable characteristic. We did not have it: iOS
+subscribed to the reports, but **had nothing to read to determine whether those
+reports were boot mode or report mode**, so the reports meant nothing.
 
-**二、报告特征的加密标志。** Windows 那侧在 report map 和 report 上都设了
-`GattProtectionLevel.EncryptionRequired`。我们原来用的是朴素的 `read` / `notify`；
-BlueZ 的对应写法是 `encrypt-read` / `encrypt-notify`。**iOS 会在没有加密标志的情况下
-照样订阅，但不会据此产生指针**——这是最容易误判为「连接成功了但协议错」的地方。
+**Two: encryption flags on the report characteristics.** The Windows side sets
+`GattProtectionLevel.EncryptionRequired` on both the report map and the reports.
+We had used plain `read` / `notify`; BlueZ's equivalents are `encrypt-read` /
+`encrypt-notify`. **iOS subscribes even without the encryption flags but
+produces no pointer from them**: the easiest place to misjudge it as "connected
+fine but the protocol is wrong".
 
-顺带一个自己制造的坑：Protocol Mode 一开始放在 `char6`，和四个报告占用的
-`char3..char6` 撞了，`RegisterObjectAsync` 直接抛
-`An item with the same key has already been added`。改到 `char7`。
+A self-inflicted pitfall along the way: Protocol Mode was first put at `char6`,
+colliding with the four reports at `char3..char6`, and `RegisterObjectAsync`
+threw `An item with the same key has already been added`. Moved to `char7`.
 
-还有一条关于「怎么验」的教训：第一版把指针走一个 24 单位的小方框、20 圈，**约 20 秒就
-跑完了**，星翼去看的时候早已结束——于是得到一个假的负面结论。改成 60 单位步长、按秒数
-持续扫描之后才看得见。**验证动作本身的可观察时长也要算进设计里。**
+And a lesson about "how to check": the first version moved the pointer around a
+small 24-unit square, 20 times, **finishing in about 20 seconds**; by the time
+Xingyi looked it was long over, giving a false negative. It only became visible
+with 60-unit steps sweeping for a set number of seconds. **How long a check can
+be observed is part of its design too.**
 
-##### 预览窗口的鼠标/键盘已接到 HID 报告
+##### The preview window's mouse and keyboard are wired to HID reports
 
-`Services/HidInputBridge.cs`：Avalonia 的指针/按键事件 → HID 报告。
+`Services/HidInputBridge.cs`: Avalonia pointer/key events → HID reports.
 
-**鼠标报告是相对量而不是绝对坐标**——描述符里 X/Y 标的是 `0x81, 0x06`
-（Data|Variable|Relative），所以这里发的是增量，永远不需要知道指针在设备上的位置。
-反过来说，从窗口取绝对坐标去发就是错的：光标是 iOS 自己在移。
+**Mouse reports are relative, not absolute coordinates**: the descriptor marks
+X/Y as `0x81, 0x06` (Data|Variable|Relative), so deltas are sent, and the
+pointer's position on the device never needs to be known. Conversely, sending
+absolute coordinates taken from the window would be wrong: iOS moves the cursor
+itself.
 
-方向映射走 `BluetoothMouseOrientationMapper`——**和 Windows 用的是同一个文件**（链接编译，
-不是副本），所以旋转过的预览在两个平台上行为一致。
+Direction mapping goes through `BluetoothMouseOrientationMapper`, **the same
+file Windows uses** (compiled by link, not a copy), so a rotated preview behaves
+the same on both platforms.
 
-键盘发的是 HID usage ID 而不是扫描码，而且**只映射镜像真正需要的键**：没映射的键什么都
-不发，而不是发一个可能错的 usage——发错比不发更糟。
+The keyboard sends HID usage IDs rather than scan codes, and **only maps the
+keys mirroring actually needs**: an unmapped key sends nothing rather than a
+possibly wrong usage; sending the wrong thing is worse than sending nothing.
 
-反控只在 `--device` 模式挂上。指着文件播放时不挂：那会让真机被一个显示着别的内容的窗口
-操作，很容易误触。
+Reverse control is only attached in `--device` mode. When playing a file it is
+not: that would let a window showing something else operate the real device,
+which invites accidental input.
 
-采集与反控同时跑通（一个进程里，USB 与蓝牙互不干扰）：
+Capture and reverse control run together (in one process, USB and Bluetooth do
+not interfere):
 
 ```
 capturing 00008122-000161993C98401C…
@@ -1475,273 +1832,408 @@ presented 120 frames from 00008122-000161993C98401C
 ActiveInstances: 1
 ```
 
-顺带修掉一个自己造的 bug：`AttachReverseControl` 被挂了两次（改文件时同一个替换命中了两处），
-于是起了两个 `BluezHidService`、两份广播、每个动作发两遍报告。
+A self-inflicted bug fixed along the way: `AttachReverseControl` was hooked up
+twice (one replacement matched two places while editing), which started two
+`BluezHidService`s, two advertisements, and sent every action's reports twice.
 
-##### 画面卡死的真正原因：D-Bus 连接抓走了 UI 线程
+##### The real cause of the frozen picture: the D-Bus connection captured the UI thread
 
-同时开采集与反控时画面会在几帧之后冻住。第一次我判断是「每个 `PointerMoved` 都同步发一条
-D-Bus 信号、指针事件每秒几百次、UI 线程被打满」——于是把报告改成**专用线程 + 合并**发送
-（用的就是 Windows 那份 `BluetoothMouseReportCoalescer`，之前只是链接进来却没用上）。
+With capture and reverse control both on, the picture froze after a few frames.
+My first judgment was "every `PointerMoved` synchronously sends a D-Bus signal,
+pointer events arrive hundreds of times a second, and the UI thread is
+saturated", so reports were moved to **a dedicated thread with coalescing**
+(using the Windows `BluetoothMouseReportCoalescer`, which had been linked in
+but not used).
 
-那条改动本身是对的也该做，但**它不是卡死的原因**：改完之后**完全不碰鼠标**，画面照样在
-第 3 帧之后停住。
+That change was right in itself and worth doing, but **it was not the cause of
+the freeze**: after it, with **the mouse not touched at all**, the picture still
+stopped after frame 3.
 
-真正的原因是 `Tmds.DBus` **会捕获建立连接时所在的同步上下文**。`hid.StartAsync(...)` 是
-从 Avalonia 的 UI 线程发起的，于是**每一个进来的 BlueZ 调用**——每次特征读取、每次通知
-记账——都被排回 UI 线程执行。呈现帧的定时器因此被饿死。
+The real cause is that `Tmds.DBus` **captures the synchronization context in
+which the connection is established**. `hid.StartAsync(...)` was started from
+Avalonia's UI thread, so **every incoming BlueZ call** (every characteristic
+read, every notification bookkeeping step) was queued back onto the UI thread.
+The timer presenting frames was starved.
 
-修法是把它放进 `Task.Run`：线程池线程没有同步上下文，D-Bus 的活就留在 UI 线程之外。
-改完连续 780 帧稳定推进，反控同时在线。
+The fix puts it inside `Task.Run`: thread-pool threads have no synchronization
+context, so D-Bus work stays off the UI thread. Afterwards 780 frames in a row
+advanced steadily with reverse control online.
 
-**这里有个方法论问题值得记**：第一次的解释（UI 线程被指针事件打满）听起来很合理，也确实
-能解释症状，所以我改完就报告了「修好了」。但**没有验证「不碰鼠标也会卡」这个反例**——那个
-反例只要花十秒就能试，而它会立刻推翻那个解释。合理的解释不等于正确的解释。
+**A methodological point worth recording**: the first explanation (the UI
+thread saturated by pointer events) sounded reasonable and did explain the
+symptom, so I reported "fixed" after the change. But **I did not check the
+counterexample "it also freezes without touching the mouse"**, which takes ten
+seconds to try and would have overturned that explanation at once. A plausible
+explanation is not the same as a correct one.
 
-##### 仍未修完：反控开着时画面会在几百帧后冻住
+##### Still not fixed: with reverse control on, the picture freezes after a few hundred frames
 
-同步上下文那条修复是**真的有效但不完整**：卡死的位置从第 3 帧推到了第 800 帧左右
-（星翼实测停在 821）。进程活着、`Sl` 状态、约 11% CPU、28 线程——**是阻塞而不是打转**。
+The synchronization context fix **really helped but was incomplete**: the freeze
+moved from frame 3 to around frame 800 (Xingyi measured a stop at 821). The
+process is alive, in state `Sl`, about 11% CPU, 28 threads: **blocked, not
+spinning**.
 
-到这里我已经连续两次给出「听起来合理但错」的解释，所以不再猜第三个。**已确立的事实**：
+Having given two "plausible but wrong" explanations in a row by then, I did not
+guess a third. **Established facts**:
 
-- 单独采集稳定（此前连续 5340 帧无问题）。
-- 采集 + 反控同时开会冻住；同步上下文修复把冻住点从 3 帧推到约 800 帧。
-- 冻住时进程阻塞，不是 CPU 打满。
-- 这一次与鼠标交互相关（星翼当时正在试鼠标）。
+- Capture alone is stable (5340 frames in a row without trouble earlier).
+- Capture + reverse control together freeze; the synchronization context fix
+  moved the freeze from 3 frames to about 800.
+- When frozen the process is blocked, not burning CPU.
+- This time it was related to mouse interaction (Xingyi was trying the mouse at
+  the time).
 
-**未确立**：具体是什么在阻塞。
+**Not established**: what exactly blocks.
 
-**架构上正确的下一步是 `AcquireNotify`**（BlueZ ≥ 5.46）：它返回一个文件描述符，报告直接
-写进去，**把 D-Bus 信号从每份报告的热路径上彻底移除**。以每秒上百份报告的频率去发
-PropertiesChanged 信号本来就是错误的机制——**不管卡死是不是这个原因，这一步都该做**。
-现在的实现之所以先用 PropertiesChanged，是因为它是 BlueZ 文档里最直白的那条路径。
+**The architecturally right next step is `AcquireNotify`** (BlueZ ≥ 5.46): it
+returns a file descriptor that reports are written to directly, **removing D-Bus
+signals from every report's hot path entirely**. Sending PropertiesChanged
+signals at hundreds of reports a second is the wrong mechanism anyway: **whether
+or not it causes the freeze, this step should be done**. The implementation used
+PropertiesChanged first because it is the most direct path in BlueZ's
+documentation.
 
-在那之前，反控改成**显式开启**（`IPHONEMIRROR_REVERSE_CONTROL=1`），默认关。理由很简单：
-镜像本身是稳的，把输入接上会让画面几百帧后冻住，**默认打开等于用一个能用的功能换一个坏掉
-的功能**。
+Until then reverse control became **opt-in** (`IPHONEMIRROR_REVERSE_CONTROL=1`),
+off by default. The reason is simple: mirroring itself is stable, while hooking
+up input freezes the picture after a few hundred frames, so **turning it on by
+default would trade a working feature for a broken one**.
 
-##### 一条关于测试脚手架的教训
+(The Qt app's `BluetoothControl` keeps all D-Bus work in the main thread's event
+loop and coalesces motion on an 8 ms timer, and has not shown this freeze in
+testing so far.)
 
-多次「命令没有任何输出、日志文件也不存在」是我自己造成的：复合命令开头写了
-`pkill -f iPhoneMirror.LinuxShell`，而 **`pkill -f` 会匹配到它自己所在的那条命令行**，
-于是把正在跑整条复合命令的 shell 一起杀了。排查时差点以为是程序启动失败。
+##### A lesson about test scaffolding
 
-##### 剩下的是真机闸门
+Several "the command printed nothing and the log file does not exist" episodes
+were my own doing: a compound command started with
+`pkill -f iPhoneMirror.LinuxShell`, and **`pkill -f` matches its own command
+line**, so it killed the shell running the whole compound command. While
+investigating I nearly concluded the program had failed to start.
 
-`Appearance` 用 `0x03C1`（Keyboard）。Feature report（id 3）**故意没导出**——目前没有任何
-代码会写它，导出一个从不写的 characteristic 就是一句不兑现的承诺。
+##### What remains are real-device gates
 
-下一步需要星翼配合：**在 iPad 的蓝牙设置里和这台机器配一次对**，然后才能验证 iOS 认不认
-这个 HID 外设、辅助触控要不要手动开、坐标系与旋转怎么映射。
+`Appearance` is `0x03C1` (Keyboard). The feature report (id 3) is **deliberately
+not exported**: no code writes it yet, and exporting a characteristic that is
+never written is a promise not kept.
 
-#### 反控（从桌面控制 iPad）的现状与形状
+The next step needed Xingyi's help: **pair this machine once in the iPad's
+Bluetooth settings**, and only then can it be verified whether iOS accepts this
+HID peripheral, whether AssistiveTouch needs turning on by hand, and how
+coordinates and rotation map.
 
-Windows 侧的实现是 `src/App/Services/BluetoothHidMouseService.cs`，**1515 行 WinRT GATT**：
-桌面把自己注册成一个 BLE HID 外设（GATT server），iPad 把它当蓝牙鼠标/键盘。周边还有几个
-**纯 C#、平台中性**的小件，可以原样复用：
+#### Reverse control (controlling the iPad from the desktop): status and shape
 
-| 文件 | 行数 | 性质 |
+
+The Windows implementation is `src/App/Services/BluetoothHidMouseService.cs`,
+**1515 lines of WinRT GATT**: the desktop registers itself as a BLE HID
+peripheral (GATT server), and the iPad treats it as a Bluetooth mouse/keyboard.
+Around it are a few **pure C#, platform-neutral** pieces that can be reused as
+they are:
+
+| File | Lines | Nature |
 |---|---|---|
-| `BluetoothHidMouseService.cs` | 1515 | **WinRT，需要 Linux 对应实现** |
-| `BluetoothClientRouteTable.cs` | 165 | 纯 C#，可复用 |
-| `BluetoothMouseOrientationMapper.cs` | 68 | 纯 C#，可复用 |
-| `BluetoothMouseReportCoalescer.cs` | 32 | 纯 C#，可复用 |
-| `BluetoothClientInfo.cs` | 22 | 纯 C#，可复用 |
-| `BluetoothControlNoticePolicy.cs` | 18 | 纯 C#，可复用 |
-| `BluetoothHidProtocol.cs` | 7 | 纯 C#，可复用 |
+| `BluetoothHidMouseService.cs` | 1515 | **WinRT; needs a Linux counterpart** |
+| `BluetoothClientRouteTable.cs` | 165 | Pure C#, reusable |
+| `BluetoothMouseOrientationMapper.cs` | 68 | Pure C#, reusable |
+| `BluetoothMouseReportCoalescer.cs` | 32 | Pure C#, reusable |
+| `BluetoothClientInfo.cs` | 22 | Pure C#, reusable |
+| `BluetoothControlNoticePolicy.cs` | 18 | Pure C#, reusable |
+| `BluetoothHidProtocol.cs` | 7 | Pure C#, reusable |
 
-即**约 285 行可以直接搬，1515 行需要换底座**。Linux 的对应物是 BlueZ 的
-`org.bluez.GattManager1` + HOGP（HID over GATT），走 D-Bus，形状与 WinRT 的
-`GattServiceProvider` 差别不小。这一条也需要和 iPad 做蓝牙配对，属于真机闸门。
+That is, **about 285 lines can move straight over, and 1515 need a new
+foundation**. The Linux counterpart is BlueZ's `org.bluez.GattManager1` + HOGP
+(HID over GATT) over D-Bus, quite a different shape from WinRT's
+`GattServiceProvider`. It also needs Bluetooth pairing with the iPad, a
+real-device gate.
 
-**注意这与 v1 范围的既有记载冲突**：本文档「v1 明确不包含」一节写着「BLE HID 鼠标/键盘
-控制：WinRT GATT → BlueZ D-Bus HOGP 属于独立模块，需真机验证 iOS 辅助触控行为后另行
-安排」。星翼现在把它排进了 M1 之后的下一件，所以那条记载需要按新的优先级更新——但**范围
-变更该由星翼确认，不由我改**，所以此处只记录冲突。
+**Note that this conflicted with the recorded v1 scope**: the "v1 explicitly
+excludes" section said "BLE HID mouse/keyboard control: WinRT GATT → BlueZ D-Bus
+HOGP is a separate module, to be scheduled after verifying iOS AssistiveTouch
+behavior on a real device". Xingyi then scheduled it as the next task after M1,
+so that entry needed updating to the new priority; **a scope change is Xingyi's
+to confirm, not mine to make**, so the conflict was only recorded here.
 
-### P5b 前端移植：勘查与分期（已量清，尚未开工）
+### P5b frontend port: survey and phases (measured, not started)
 
-`src/App` 一共 **35,636 行**（`.cs` + `.xaml`）。按能不能直接用切一刀：
+`src/App` totals **35,636 lines** (`.cs` + `.xaml`). Split by whether it can be
+used directly:
 
-| 类别 | 数量 | 处置 |
+| Category | Count | Handling |
 |---|---|---|
-| 平台中性 `.cs`（无 `using System.Windows` / `using Windows.`） | 48 个文件、**9,538 行** | **链接编译，不复制** |
-| 依赖 WPF / WinRT 的 `.cs` | **34 个文件** | 需要 Avalonia 对应实现 |
-| XAML 窗口 | **17 个** + `MainWindow.xaml` | 需要重写 |
+| Platform-neutral `.cs` (no `using System.Windows` / `using Windows.`) | 48 files, **9,538 lines** | **Compile by link, do not copy** |
+| `.cs` depending on WPF / WinRT | **34 files** | Need Avalonia counterparts |
+| XAML windows | **17** + `MainWindow.xaml` | Need rewriting |
 
-中性文件的分布很有利：**37 个在 `Services/`**、6 个在 `Updater/`、3 个在 `Models/`——
-也就是**业务逻辑基本是中性的，Windows 依赖集中在 UI 层**。这和 Bluetooth 那批文件的情况
-一致（那 5 个零 `using` 的文件已经在链接编译）。
+The neutral files are favorably distributed: **37 in `Services/`**, 6 in
+`Updater/`, 3 in `Models/`. That is, **the business logic is largely neutral and
+the Windows dependencies are concentrated in the UI layer**, consistent with the
+Bluetooth files (those 5 zero-`using` files are already compiled by link).
 
-一个必须提前知道的约束：`iPhoneMirror.App.csproj` 依赖 **`WPF-UI 4.3.0`**（Fluent 风格的
-WPF 控件库），**Avalonia 没有对等物**。所以 17 个窗口不是「换个 XAML 命名空间」就能过，
-配色、控件外观、窗口装饰都得重新做一遍。这是这次移植真正的成本所在，不是那 34 个 `.cs`。
+One constraint to know in advance: `iPhoneMirror.App.csproj` depends on
+**`WPF-UI 4.3.0`** (a Fluent-style WPF control library), and **Avalonia has no
+equivalent**. So the 17 windows will not pass with "change the XAML namespace";
+colors, control appearance and window decoration all need redoing. That is the
+real cost of this port, not the 34 `.cs` files.
 
-#### 分期
+#### Phases
 
-1. **把 48 个中性文件链接进来并编译通过。** 这一步会立刻暴露「自称中性其实不中性」的文件
-   （比如 `BluetoothClientInfo.cs` 那种引了 localization 的），成本低、收益是把共享地基
-   钉死。
-2. **本地化。** `Localization/` 是 3 个 `.xaml` 资源字典 + 1 个 `.cs`，2,386 行。Avalonia 的
-   资源查找方式不同，这是所有窗口的前置依赖，必须先做。
-3. **主窗口。** 设备列表、预览、状态——已经有可用的预览控件，接的是同一套 C ABI。
-4. **17 个子窗口**，按用户路径排序而不是按字母：设置类 > 通知类 > 开发者工具类。
-5. **反控回归**（星翼指定在前端之后）：`AcquireNotify` 把 D-Bus 信号从报告热路径抽掉。
+1. **Link in the 48 neutral files and get them compiling.** This immediately
+   exposes files that "claim to be neutral but are not" (like
+   `BluetoothClientInfo.cs`, which references localization); low cost, and it
+   nails down the shared foundation.
+2. **Localization.** `Localization/` is 3 `.xaml` resource dictionaries + 1
+   `.cs`, 2,386 lines. Avalonia looks up resources differently, and every window
+   depends on this, so it comes first.
+3. **Main window.** Device list, preview, status; a working preview control
+   already exists, on the same C ABI.
+4. **The 17 child windows**, ordered by user path rather than alphabetically:
+   settings > notifications > developer tools.
+5. **Reverse control regression** (Xingyi put it after the frontend):
+   `AcquireNotify` takes D-Bus signals off the report hot path.
 
-#### 为什么先勘查再开工
+#### Why survey before starting
 
-35k 行的移植如果边写边摸，会在「这个文件到底能不能直接用」上反复返工。**先把 48/34/17
-这三个数字量出来，分期就有依据**——尤其是 `WPF-UI` 没有对等物这一条，如果开工两天后才发现，
-前面按「换命名空间」思路写的窗口全要推翻。
+A 35k-line port explored while writing would keep reworking "can this file be
+used directly or not". **Measuring the three numbers 48/34/17 first gives the
+phases a basis**, especially the lack of a `WPF-UI` equivalent: discovering
+that two days in would have meant throwing away every window written on the
+"change the namespace" assumption.
 
-### v1 明确不包含
+(This plan was not carried out. The Linux GUI became a smaller Qt Quick app
+instead; see the next section.)
 
-- 虚拟摄像头（`src/VirtualCamera`）：Linux 侧应走 v4l2loopback 或 PipeWire 虚拟节点，
-  保留 `VirtualCameraApi.h` 的接口形状，实现延后。
-- ~~BLE HID 鼠标/键盘控制~~ → **已由星翼移入范围**（2026-09-05：「推完做反控然后移植
-  原版的前端」）。可行性已验证，见「反控可行性探针」一节。
-- 应用内覆盖式更新器：Linux 交由包管理器，仅保留"检查并通知"部分。
+### v1 explicitly excludes
 
-## Spike 实测结论
+- The virtual camera (`src/VirtualCamera`): on Linux it should use v4l2loopback
+  or a PipeWire virtual node, keeping the shape of `VirtualCameraApi.h`;
+  implementation deferred.
+- ~~BLE HID mouse/keyboard control~~ → **moved into scope by Xingyi**
+  (2026-09-05: "finish this, do reverse control, then port the original
+  frontend"). Feasibility verified; see "Reverse control feasibility probe". It
+  shipped in the Qt app.
+- The in-app overwriting updater: on Linux this is left to package managers (or
+  to downloading a new portable build); only "check and notify" would be kept.
 
-以下数字来自本机（Arch Linux、KWin Wayland、Intel RPL-P iGPU + NVIDIA RTX 4060
-Laptop 双 GPU），测试素材是 `testsrc2` 生成的 1170x2532@60 H.264 裸流，帧数 300。
-**它们是本机实测值，不是跨硬件的普遍结论。**
+### Qt app and later work
 
-### S3：Avalonia 能否呈现 libplacebo 渲染的图像 — 通过
+The Avalonia frontend port was replaced by a Qt Quick app, `src/LinuxApp`
+(binary `iphonemirror`), that uses Core's Linux C ABI directly. What it adds,
+roughly in order:
 
-这是 B1（Avalonia 而非 Qt/GTK）的 go/no-go 闸门，结论是**成立**。
+- **Qt app and control** (from the `linux-qt-control` branch): a single mirror
+  window that follows the device's rotation, renders through the exported
+  Vulkan image with libplacebo, and plays audio through PipeWire. Control goes
+  through the pymobiledevice3-based bridge in `tools/bridge` and needs iOS 17.4
+  or later with Developer Mode; `scripts/linux/setup-control.sh` installs its
+  Python environment with uv.
+- **Wi-Fi mirroring** over the device's developer connection (iOS 27 or later),
+  with a separate decoder built from patched FFmpeg 8.1.2
+  (`scripts/linux/setup-wireless.sh`), because the device changes its encoded
+  resolution mid-stream. This replaced the planned UxPlay route.
+- **Ubuntu 24.04 support**: builds with Qt 6.4, FFmpeg 6.1 and libplacebo 6;
+  the Vulkan handoff between Core and the Qt window is synchronized on the host
+  where the older libraries lack the needed calls; Vulkan Video is skipped on
+  devices without a decode queue. Runtime messages were translated into
+  English.
+- **CI**: `linux-build.yml` builds Core and the app and runs the tests;
+  `linux-release.yml` publishes a portable prerelease for each push to
+  `linux-port`.
+- **Portable build** (`scripts/linux/make-portable.sh`): bundles Qt, FFmpeg and
+  libplacebo with an RPATH, plus the Wi-Fi decoder, `install.sh`,
+  `setup-control.sh`, and a usbmuxd built from pinned git commits
+  (`scripts/linux/build-usbmuxd.sh`). `setup-usbmuxd.sh` installs that usbmuxd
+  with a systemd drop-in and a udev rule override, which settles the usbmuxd
+  1.1.1 problem described above for distributions that still ship 1.1.1. The app
+  detects the symptom (repeated "stable QuickTime USB interface" failures) and
+  tells the user to run it.
+- **Green picture on VA-API**: with FFmpeg 6.1, swscale's NV12→NV12 path left
+  the chroma plane zeroed; frames already in the target format are now copied
+  row by row.
+- **Bluetooth control** (`BluetoothControl.{h,cpp}`): the computer becomes a
+  BLE HID keyboard and mouse through BlueZ (GATT application, advertisement and
+  a NoInputNoOutput pairing agent over D-Bus), with the same report layout as
+  the Windows service plus a consumer report for volume and power. It works
+  without Developer Mode; AssistiveTouch shows the pointer. Touch control wins
+  when it is ready. Tested against a stand-in BlueZ on a private session bus
+  (`tests/fake_bluez.py`), and by the owner on a real iPhone.
+- **Interface**: a gear button in the bottom bar opens the settings, alongside
+  Home, app switcher, lock and volume buttons while controlling; it replaced a
+  right-click menu that misbehaved on Qt 6.4.
 
-Avalonia 12.1.1 的 `ICompositionGpuInterop` 只接受 `VulkanOpaquePosixFileDescriptor`
-一种图像句柄类型，同步能力只报告 `Semaphores`（不含 `TimelineSemaphores`）。libplacebo
-的 `pl_tex_create(export_handle = PL_HANDLE_FD)` 与 `pl_vulkan_sem_create` 导出的句柄
-正好满足这两项。
+`src/LinuxShell` (the Avalonia prototype) and `tools/linux-spikes` remain in the
+tree as the record of this work but are not built by default or shipped.
 
-| 渲染后端 | 图像句柄类型 | 结果 |
+## Spike measurements
+
+The numbers below are from this machine (Arch Linux, KWin Wayland, Intel RPL-P
+iGPU + NVIDIA RTX 4060 Laptop dual GPU), with a 1170x2532@60 raw H.264 stream of
+300 frames generated by `testsrc2`. **They are measurements on this machine, not
+general conclusions across hardware.**
+
+### S3: can Avalonia present an image rendered by libplacebo — passed
+
+This was the go/no-go gate for B1 (Avalonia rather than Qt/GTK), and the answer
+was **yes**.
+
+Avalonia 12.1.1's `ICompositionGpuInterop` accepts only one image handle type,
+`VulkanOpaquePosixFileDescriptor`, and reports only `Semaphores` as its sync
+capability (not `TimelineSemaphores`). The handles exported by libplacebo's
+`pl_tex_create(export_handle = PL_HANDLE_FD)` and `pl_vulkan_sem_create` meet
+both.
+
+| Rendering backend | Image handle type | Result |
 |---|---|---|
-| `X11RenderingMode.Vulkan` | `VulkanOpaquePosixFileDescriptor` | 300/300 帧呈现，PASS |
-| `X11RenderingMode.Glx` | `VulkanOpaquePosixFileDescriptor` | 300/300 帧呈现，PASS |
-| `X11RenderingMode.Egl` | 空列表 | 无法导入，FAIL |
+| `X11RenderingMode.Vulkan` | `VulkanOpaquePosixFileDescriptor` | 300/300 frames presented, PASS |
+| `X11RenderingMode.Glx` | `VulkanOpaquePosixFileDescriptor` | 300/300 frames presented, PASS |
+| `X11RenderingMode.Egl` | empty list | Cannot import, FAIL |
 
-- 生产者 GPU 开销（`pl_vulkan_release_ex` + 渲染 + `pl_vulkan_hold_ex`）：
-  mean 0.097 ms，p95 0.152 ms。
-- 端到端（生产者 + 合成器呈现完成）：mean 5.9 ms，p95 6.1 ms。这个数字里主要是
-  合成器的 vsync 等待，**不能当成渲染成本**。屏幕是 1920x1080@165Hz。
-- `VK_QUEUE_FAMILY_IGNORED` 与 `VK_QUEUE_FAMILY_EXTERNAL` 两种所有权移交方式实测
-  没有差异，按 Avalonia 导入端不发 acquire barrier 的事实，应当用 `IGNORED`。
-  shim 现已把队列族固定为 `IGNORED`，托管侧不再暴露这个旋钮。
-- **呈现方向（2026-09-05 新增）**：Avalonia 导入端采样共享图像的 Y 方向与
-  libplacebo 渲染方向相反。渐变素材看不出来，真实视频第一张截图就是垂直镜像的。
-  shim 通过把渲染目标声明为 `flipped`（`pl_frame_from_swapchain` 的
-  `pl_swapchain_frame.flipped = true`）修正。**WP5 的正式渲染器必须保留这一点。**
+- Producer GPU cost (`pl_vulkan_release_ex` + render + `pl_vulkan_hold_ex`):
+  mean 0.097 ms, p95 0.152 ms.
+- End to end (producer + compositor presentation complete): mean 5.9 ms, p95
+  6.1 ms. This number is mostly the compositor's vsync wait and **must not be
+  read as rendering cost**. The screen is 1920x1080@165Hz.
+- `VK_QUEUE_FAMILY_IGNORED` and `VK_QUEUE_FAMILY_EXTERNAL` ownership transfer
+  measured the same; since Avalonia's importer sends no acquire barrier,
+  `IGNORED` is the one to use. The shim now fixes the queue family to `IGNORED`
+  and the managed side no longer exposes that knob.
+- **Presentation orientation (added 2026-09-05)**: Avalonia's importer samples
+  the shared image's Y axis opposite to libplacebo's rendering direction. A
+  gradient does not show it, but the first screenshot of real video was
+  vertically mirrored. The shim fixes it by declaring the render target
+  `flipped` (`pl_swapchain_frame.flipped = true` in `pl_frame_from_swapchain`).
+  **WP5's real renderer must keep this.**
 
-对 P5 的硬约束：
-1. **`Egl` 渲染后端不可用**，Linux 端必须强制 `X11RenderingMode.Vulkan`，并在拿不到
-   GPU interop 时明确降级而不是静默黑屏。
-2. **导入端必须与合成器同一物理设备。** `ICompositionGpuInterop.DeviceUuid` 报告的是
-   合成器选中的 GPU，本机是 iGPU；libplacebo 默认偏好独显。生产者必须用
-   `pl_vulkan_params.device_uuid` 显式对齐，否则 opaque FD 内存无法跨物理设备共享。
-3. Avalonia 的导入端会校验 `MemorySize` 必须**恰好等于**
-   `vkGetImageMemoryRequirements().size`、`MemoryOffset` 必须为 0，并且只认
-   `R8G8B8A8_UNORM` / `B8G8R8A8_UNORM`。libplacebo 的 `rgba8` 导出满足全部三条。
-4. Avalonia 12.1.1 有 `Avalonia.Wayland` 包，但**渲染后端选项里没有 Vulkan**，
-   `WaylandPlatformOptions` 只有 `GlProfiles` 与 `UseDmabufSwapchain`。因此 Wayland
-   会话下应走 XWayland + `Avalonia.X11`；原生 Wayland 后端要等上游补 Vulkan 支持。
+Hard constraints for P5:
+1. **The `Egl` rendering backend is unusable**; Linux must force
+   `X11RenderingMode.Vulkan` and degrade explicitly when GPU interop is
+   unavailable, rather than showing a silent black screen.
+2. **The importer must be on the same physical device as the compositor.**
+   `ICompositionGpuInterop.DeviceUuid` reports the GPU the compositor chose, the
+   iGPU on this machine, while libplacebo prefers the discrete GPU by default.
+   The producer must align explicitly with `pl_vulkan_params.device_uuid`, or
+   opaque FD memory cannot be shared across physical devices.
+3. Avalonia's importer checks that `MemorySize` is **exactly equal to**
+   `vkGetImageMemoryRequirements().size` and `MemoryOffset` is 0, and only
+   accepts `R8G8B8A8_UNORM` / `B8G8R8A8_UNORM`. libplacebo's `rgba8` export
+   meets all three.
+4. Avalonia 12.1.1 has an `Avalonia.Wayland` package, but **its rendering
+   options have no Vulkan**; `WaylandPlatformOptions` only has `GlProfiles` and
+   `UseDmabufSwapchain`. So Wayland sessions should go through XWayland +
+   `Avalonia.X11` until upstream adds Vulkan support to the native Wayland
+   backend.
 
-### S4：解码 → libplacebo 渲染 — 通过，但零拷贝有硬件约束
+### S4: decode → libplacebo render — passed, but zero-copy has hardware constraints
 
-| 组合 | 解码 | 渲染 GPU | 结果 | 每帧 |
+| Combination | Decode | Render GPU | Result | Per frame |
 |---|---|---|---|---|
 | VAAPI Intel + Vulkan Intel | vaapi | iGPU | **300/300** | 4.10 ms |
-| VAAPI Intel + Vulkan Intel + 可导出目标 | vaapi | iGPU | **300/300** | 4.14 ms |
-| 软解 + Vulkan NVIDIA | yuv420p | dGPU | 300/300 | 1.74 ms |
-| 软解 + Vulkan Intel | yuv420p | iGPU | 300/300 | 3.64 ms |
-| VAAPI Intel + Vulkan NVIDIA（跨设备） | vaapi | dGPU | **0/360，全部 map 失败** | — |
-| VAAPI NVIDIA + Vulkan NVIDIA | vaapi | dGPU | **0/360，全部 map 失败** | — |
+| VAAPI Intel + Vulkan Intel + exportable target | vaapi | iGPU | **300/300** | 4.14 ms |
+| Software + Vulkan NVIDIA | yuv420p | dGPU | 300/300 | 1.74 ms |
+| Software + Vulkan Intel | yuv420p | iGPU | 300/300 | 3.64 ms |
+| VAAPI Intel + Vulkan NVIDIA (cross-device) | vaapi | dGPU | **0/360, every map failed** | — |
+| VAAPI NVIDIA + Vulkan NVIDIA | vaapi | dGPU | **0/360, every map failed** | — |
 
-**跨设备失败的根因已定位（FACT）：DRM format modifier 不兼容。**
-`av_hwframe_map` 导出的 dmabuf 带有硬件专属的 tiling modifier，
-`pl_map_avframe_drm` 会用 `pl_fmt_has_modifier` 校验：
+**The root cause of the cross-device failure is located (FACT): incompatible
+DRM format modifiers.** The dmabuf exported by `av_hwframe_map` carries a
+hardware-specific tiling modifier, which `pl_map_avframe_drm` checks with
+`pl_fmt_has_modifier`:
 
-- Intel iHD 导出 modifier `0x0100000000000002`（Intel Y-tiled）。Intel Vulkan 接受，
-  NVIDIA Vulkan 拒绝。
-- NVIDIA VAAPI（`libva-nvidia-driver`）导出 modifier `0x0300000000606014`
-  （NVIDIA block-linear）。NVIDIA Vulkan 接受，Intel Vulkan 拒绝。
+- Intel iHD exports modifier `0x0100000000000002` (Intel Y-tiled). Intel Vulkan
+  accepts it, NVIDIA Vulkan rejects it.
+- NVIDIA VAAPI (`libva-nvidia-driver`) exports modifier `0x0300000000606014`
+  (NVIDIA block-linear). NVIDIA Vulkan accepts it, Intel Vulkan rejects it.
 
-**NVIDIA 路径还有第二个独立的阻塞点**：`libva-nvidia-driver` 的 NV12 色度层用
-fourcc `RG88`，而 libplacebo 只注册了 `GR88`（分量顺序相反），`pl_find_fourcc(RG88)`
-直接返回 NULL。即使 modifier 匹配也过不去。
+**The NVIDIA path has a second, independent blocker**: `libva-nvidia-driver`'s
+NV12 chroma plane uses fourcc `RG88`, while libplacebo only registers `GR88`
+(the opposite component order), so `pl_find_fourcc(RG88)` returns NULL. Even
+with matching modifiers it cannot get through.
 
-对 P4 的结论：
-1. 解码设备与渲染设备**必须是同一块 GPU**。要用 `VK_EXT_physical_device_drm` 的
-   `renderMinor` 把 Vulkan 物理设备映射回 `/dev/dri/renderD*`，再据此选 VAAPI 设备，
-   而不是硬编码节点号。本机映射是 iGPU→`renderD129`、dGPU→`renderD128`，
-   **与"iGPU 一定是 128"的直觉相反**。
-2. 由于 S3 要求渲染设备必须等于合成器设备，链条被完全钉死：
-   **合成器 GPU → Vulkan 物理设备 → DRM render node → VAAPI 设备**。
-3. NVIDIA + VAAPI 组合在当前版本组合下零拷贝不可用，必须有软解回退路径。软解 300 帧
-   全部成功，1170x2532 下 CPU 约 1.4 s user time / 300 帧，可用但不是长期方案；
-   后续应评估 NVDEC/CUDA interop 或 Vulkan Video（本机 Intel Vulkan **不支持**
-   `VK_KHR_video_decode_queue`，NVIDIA 支持）。
-4. 渲染目标带 `export_handle = PL_HANDLE_FD` 后性能无明显变化（4.10 → 4.14 ms），
-   说明 S3 要求的可导出目标不会拖累 S4 的解码渲染路径。
+Conclusions for P4:
+1. The decode device and the render device **must be the same GPU**.
+   `VK_EXT_physical_device_drm`'s `renderMinor` should map the Vulkan physical
+   device back to `/dev/dri/renderD*` and the VAAPI device be chosen from that,
+   rather than hard-coding a node number. On this machine the mapping is
+   iGPU→`renderD129`, dGPU→`renderD128`, **contrary to the intuition that the
+   iGPU is always 128**.
+2. Since S3 requires the render device to equal the compositor's device, the
+   chain is fully pinned:
+   **compositor GPU → Vulkan physical device → DRM render node → VAAPI device**.
+3. NVIDIA + VAAPI has no zero-copy with the current versions, so a software
+   fallback is required. Software decoding succeeded on all 300 frames, at
+   about 1.4 s of CPU user time per 300 frames at 1170x2532: usable but not a
+   long-term solution. NVDEC/CUDA interop or Vulkan Video should be evaluated
+   later (this machine's Intel Vulkan **does not support**
+   `VK_KHR_video_decode_queue`; NVIDIA does).
+4. A render target with `export_handle = PL_HANDLE_FD` shows no noticeable
+   performance change (4.10 → 4.14 ms), so the exportable target S3 requires
+   does not slow S4's decode and render path.
 
-**托管探针端到端复核（2026-09-05，shim 升级为真实解码渲染器后）**：
-S3 的 Avalonia 探针接上 FFmpeg 解码后再跑一遍同一素材（1170x2532@60，30 s，
-1800 帧），与上表 C 探针的数字互相印证：
+**End-to-end recheck with the managed probe (2026-09-05, after the shim became
+a real decoder and renderer)**: S3's Avalonia probe, with FFmpeg decoding
+connected, ran the same material again (1170x2532@60, 30 s, 1800 frames); the
+numbers corroborate the C probe's table above:
 
-| 路径 | 结果 | 生产者每帧 | 端到端每帧 |
+| Path | Result | Producer per frame | End to end per frame |
 |---|---|---|---|
-| VAAPI（`h264 (vaapi)`，renderD129）| 1800/1800 PASS | 1.9–3.4 ms | 6.8 ms |
-| 强制软解 | 1800/1800 PASS | 9.0 ms | 12.4 ms |
+| VAAPI (`h264 (vaapi)`, renderD129) | 1800/1800 PASS | 1.9–3.4 ms | 6.8 ms |
+| Forced software | 1800/1800 PASS | 9.0 ms | 12.4 ms |
 
-报告里的 `decoder: h264 (vaapi)` 行与 VAAPI/软解的每帧差值（约 5–7 ms）
-互相印证硬件解码确实生效。`zero_copy` 字段在 `pms_describe` 时（首帧之前）
-尚不可知，所以探针打印的是建流快照；WP5 的正式渲染器拥有完整生命周期后
-再如实上报。
+The report's `decoder: h264 (vaapi)` line and the per-frame difference between
+VAAPI and software (about 5–7 ms) together confirm that hardware decoding was
+really in effect. The `zero_copy` field is not yet known at `pms_describe` time
+(before the first frame), so the probe prints the snapshot from stream setup;
+WP5's real renderer, owning the whole lifetime, reports it truthfully.
 
-### S1 / S2：无设备部分已通过
+### S1 / S2: the parts not needing a device passed
 
-- S2 已确认本项目自带的 `Plist.cpp` 与 usbmuxd 的线协议**字节级兼容**：AF_UNIX
-  连接成功，`ListDevices` 回包 `length=237 version=1 message=8 tag=1` 解析正常，
-  设备数 0（未接设备）。
-- S1 的 libusb 只读枚举路径已跑通，`Apple devices found: 0`。
-- 两者都还需真机才能得出结论，见下方"验证环境"。
+- S2 confirmed that this project's own `Plist.cpp` is **byte-compatible** with
+  usbmuxd's wire protocol: the AF_UNIX connection succeeds and the
+  `ListDevices` reply `length=237 version=1 message=8 tag=1` parses correctly,
+  with 0 devices (none attached).
+- S1's read-only libusb enumeration path runs, `Apple devices found: 0`.
+- Both needed a real device for a conclusion; see "Verification environment"
+  below.
 
-## 验证环境
+## Verification environment
 
-适配工作的真机验证设备：
+Real devices used to verify the port:
 
-| 设备 | ProductType 族 | 系统 |
+| Device | ProductType family | OS |
 |---|---|---|
-| iPhone 16 Pro | iPhone17,1 族 | iOS 27 Beta 4 |
-| iPad Air M3 | iPad15,x 族 | iPadOS 27 Beta 4 |
+| iPhone 16 Pro | iPhone17,1 family | iOS 27 Beta 4 |
+| iPad Air M3 | iPad15,x family | iPadOS 27 Beta 4 |
 
-> iOS/iPadOS 27 Beta 属于未发布系统，Apple 私有 Screen Capture 协议与 AirPlay
-> 行为都可能与正式版不同。基于 Beta 观察到的结论必须标注系统版本，不能当作正式版
-> 的既定事实。
+> iOS/iPadOS 27 Beta are unreleased systems, and both Apple's private Screen
+> Capture protocol and AirPlay behavior may differ from the release versions.
+> Conclusions observed on a Beta must be labeled with the OS version and not
+> taken as established facts about release versions.
 
-## 安全与风险记录
+## Safety and risk record
 
-### USB 配置切换
+### USB configuration switching
 
-启用隐藏的 QuickTime 采集配置需要对设备发送 `SET_CONFIGURATION` 与厂商请求，会触发
-USB 重枚举。已知影响与处置：
+Enabling the hidden QuickTime capture configuration requires sending
+`SET_CONFIGURATION` and a vendor request to the device, which triggers USB
+re-enumeration. Known effects and handling:
 
-- Linux `usbmuxd` 会占用 Apple class `0xFE` 接口，重枚举期间可能丢失设备；共存策略
-  必须由 S1/S2 spike 的结论决定，不得凭假设实现。
-- 任何配置切换都必须带显式回滚，并在进程退出路径上强制恢复常规配置。
-- 该操作**不触及固件或启动链，没有变砖风险**；最坏情况是设备停在采集配置，重新插拔
-  数据线即可恢复。
+- Linux `usbmuxd` occupies the Apple class `0xFE` interface and may lose the
+  device during re-enumeration; the coexistence strategy had to be decided by
+  the S1/S2 spike results, not implemented on assumptions.
+- Every configuration switch must have an explicit rollback, and the process
+  exit paths must force the normal configuration back.
+- The operation **does not touch firmware or the boot chain, so there is no risk
+  of bricking**. In the worst case the device stays in the capture
+  configuration; restarting the device restores it (replugging does not; see
+  "A factual correction on how to reset" above).
 
-### 验证顺序
+### Verification order
 
-真机验证一律遵循：只读枚举 → 读取描述符 → 才允许一次受控的写操作。
+Real-device verification always goes: read-only enumeration → read descriptors
+→ only then one controlled write.
 
-## Spike 复现方式
+## Reproducing the spikes
 
-Spike 默认不构建。开启方式：
+Spikes are not built by default. To enable them:
 
 ```sh
 cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Debug \
@@ -1749,40 +2241,47 @@ cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Debug \
 cmake --build build/linux
 ```
 
-| Spike | 命令 |
+| Spike | Command |
 |---|---|
 | S1 | `./build/linux/tools/linux-spikes/iPhoneMirror.Linux.AppleUsbEnumerationProbe` |
 | S2 | `./build/linux/tools/linux-spikes/iPhoneMirror.Linux.UsbMuxUnixSocketProbe` |
 | S4 | `./build/linux/tools/linux-spikes/iPhoneMirror.Linux.DecodeRenderLatencyProbe <input> [--software] [--device /dev/dri/renderDN] [--vulkan-device NAME] [--export-target] [--frames N] [--verbose]` |
 
-S3/S4 是托管进程，需要 .NET SDK 与真实合成器，并要能找到 CMake 构建出的
-`libiPhoneMirror.Linux.PlaceboSurfaceShim.so`。探针是双模式的：不带 `--input`
-跑固定帧数的渐变并打印 PASS/FAIL 与延迟统计（S3 的可复现口径）；带 `--input`
-解码真实视频常驻播放（S4 的目视验证口径）：
+S3/S4 are managed processes needing the .NET SDK and a real compositor, and must
+be able to find the CMake-built `libiPhoneMirror.Linux.PlaceboSurfaceShim.so`.
+The probe has two modes: without `--input` it runs a fixed number of gradient
+frames and prints PASS/FAIL with latency statistics (S3's reproducible measure);
+with `--input` it decodes real video and keeps playing (S4's visual check):
 
 ```sh
 cd tools/linux-spikes/AvaloniaSurfaceProbe
 
-# S3 口径：渐变 300 帧 + 统计
+# S3 measure: 300 gradient frames + statistics
 LD_LIBRARY_PATH=../../../build/linux/tools/linux-spikes \
   dotnet run -- --frames 300 --rendering-mode vulkan
 
-# S4 口径：真实视频（可加 --software 强制软解、--loop 循环播放）
+# S4 measure: real video (add --software to force software decoding, --loop to loop)
 LD_LIBRARY_PATH=../../../build/linux/tools/linux-spikes \
   dotnet run -- --input /tmp/ipm_s4/phone_screen.mp4
 ```
 
-测试素材按"一眼能判断对不对"合成（帧号/时间码查解码与同步，移动方块查撕裂，
-色条查色彩；正立与否直接查呈现方向）：
+The test material is synthesized so you can "tell at a glance whether it is
+right" (frame number/timecode check decoding and sync, a moving square checks
+tearing, color bars check color, and whether it is upright checks
+presentation orientation):
 
 ```sh
-tools/linux-spikes/make_test_asset.sh   # 生成 /tmp/ipm_s4/phone_screen.mp4
+tools/linux-spikes/make_test_asset.sh   # generates /tmp/ipm_s4/phone_screen.mp4
 ```
 
-S3 的 `global.json` 与仓库根的不同（本机 SDK 10.0.111 而非 10.0.301），这是刻意的：
-spike 不参与 `build.ps1`，也不进 Windows 发布流程。
+S3's `global.json` differs from the one at the repository root (this machine's
+SDK is 10.0.111, not 10.0.301). This is deliberate: the spikes are not part of
+`build.ps1` and not in the Windows release process.
 
-## 第三方组件
+## Third-party components
 
-本分支引入的第三方组件及其许可记录在 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)。
-Linux 分支不再 vendored 任何预编译二进制，全部依赖系统库或从源码构建。
+Third-party components added by this branch and their licenses are recorded in
+[`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). The Linux branch vendors
+no prebuilt binaries; every dependency is a system library or built from source.
+(The portable build bundles such libraries at packaging time; the usbmuxd stack
+is built from pinned upstream commits by `scripts/linux/build-usbmuxd.sh`.)

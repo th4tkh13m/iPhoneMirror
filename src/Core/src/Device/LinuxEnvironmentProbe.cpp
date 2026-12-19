@@ -184,77 +184,84 @@ std::wstring describe(const Report& report) {
 
     switch (report.usbmuxd) {
     case UsbmuxdAvailability::Connected:
-        text += std::format("usbmuxd 已就绪（{}）。", report.usbmuxd_socket_path);
+        text += std::format("usbmuxd is ready ({}).", report.usbmuxd_socket_path);
         break;
     case UsbmuxdAvailability::InstalledNotRunning:
         text += std::format(
-            "usbmuxd 已安装（{}）但尚未运行；它由 udev 在插入 Apple 设备时启动，"
-            "当前无设备时这是正常状态。",
+            "usbmuxd is installed ({}) but not running; udev starts it when an Apple "
+            "device is plugged in, so this is the normal state with no device attached.",
             report.usbmuxd_evidence_path);
         break;
     case UsbmuxdAvailability::SocketPresentNotAccepting:
         text += std::format(
-            "usbmuxd 套接字存在但拒绝连接（{}）；请检查 usbmuxd.service 状态。",
+            "The usbmuxd socket exists but refuses connections ({}); check the state of "
+            "usbmuxd.service.",
             report.usbmuxd_socket_path);
         break;
     case UsbmuxdAvailability::NotInstalled:
         text += std::format(
-            "未检测到 usbmuxd（既无套接字 {} 也无守护进程/服务文件）；请安装 usbmuxd。",
+            "usbmuxd was not found (no socket at {} and no daemon or service file); "
+            "please install usbmuxd.",
             report.usbmuxd_socket_path);
         break;
     }
 
     switch (report.valeria_mux) {
     case ValeriaMuxSupport::Verified:
-        text += " usbmuxd 与采集配置共存已验证（它支持 Valeria）。";
+        text += " usbmuxd has been seen working alongside the capture configuration (it "
+                "supports Valeria).";
         break;
     case ValeriaMuxSupport::Rejected:
-        text += " 检测到设备处于采集配置，但 usbmuxd 没有连接它——这台机器上的 usbmuxd "
-                "不支持 Valeria（1.1.1 会把配置号钳到 4 并放弃设备），iOS 因此拿不到"
-                "它需要的 lockdown 会话。请换用支持 Valeria 的 usbmuxd（git master 之后）。";
+        text += " A device is in the capture configuration but usbmuxd has not connected "
+                "to it: the usbmuxd on this machine does not support Valeria (1.1.1 "
+                "clamps the configuration number to 4 and gives up on the device), so "
+                "iOS never gets the lockdown session it needs. Install a usbmuxd that "
+                "supports Valeria (current git master).";
         break;
     case ValeriaMuxSupport::Unknown:
-        text += " 有线采集要求 usbmuxd 支持 Valeria 配置（1.1.1 不行）；当前尚未观察到"
-                "可判定的证据。";
+        text += " Wired capture needs a usbmuxd that supports the Valeria configuration "
+                "(1.1.1 does not); there is no evidence either way yet.";
         break;
     }
 
 
     switch (report.usb_access.access) {
     case UsbAccess::Granted:
-        text += std::format(" Apple USB 设备节点可打开（{}/{}）。",
+        text += std::format(" Apple USB device nodes can be opened ({}/{}).",
             report.usb_access.apple_nodes_openable,
             report.usb_access.apple_nodes_seen);
         break;
     case UsbAccess::GrantedAsRoot:
         text += std::format(
-            " 以 root 运行，Apple USB 设备节点可打开（{}/{}）；这绕过了 udev，"
-            "普通用户运行前仍需安装 udev 规则。",
+            " Running as root, Apple USB device nodes can be opened ({}/{}); this "
+            "bypasses udev, and the udev rule is still needed to run as a normal user.",
             report.usb_access.apple_nodes_openable,
             report.usb_access.apple_nodes_seen);
         break;
     case UsbAccess::DeniedNeedsUdevRule:
         text += std::format(
-            " 检测到 {} 个 Apple USB 设备，但只有 {} 个可打开；usbmuxd 的 udev 规则把"
-            "设备节点归给 usbmux 用户，需要安装本项目的 udev 规则并把当前用户加入相应组。",
+            " Found {} Apple USB device(s), but only {} can be opened; usbmuxd's udev "
+            "rule gives the device nodes to the usbmux user, so install this "
+            "project's udev rule and add the current user to the matching group.",
             report.usb_access.apple_nodes_seen,
             report.usb_access.apple_nodes_openable);
         break;
     case UsbAccess::Unknown:
-        text += " 当前未连接 Apple USB 设备，无法验证设备节点权限。";
+        text += " No Apple USB device is connected, so device node permissions cannot be "
+                "checked.";
         break;
     }
 
     if (report.project_udev_rule_installed) {
-        text += std::format(" 已安装 udev 规则：{}。",
+        text += std::format(" udev rule installed: {}.",
             report.project_udev_rule_path);
     } else {
         text += std::format(
-            " 未安装 udev 规则 {}（见 docs/LINUX_PORT.md）。", ProjectUdevRuleName);
+            " The udev rule {} is not installed (see docs/LINUX_APP.md).", ProjectUdevRuleName);
     }
 
-    if (report.member_of_usbmux_group) text += " 当前用户属于 usbmux 组。";
-    if (report.member_of_plugdev_group) text += " 当前用户属于 plugdev 组。";
+    if (report.member_of_usbmux_group) text += " The current user is in the usbmux group.";
+    if (report.member_of_plugdev_group) text += " The current user is in the plugdev group.";
 
     return text::utf8_to_wide(text);
 }

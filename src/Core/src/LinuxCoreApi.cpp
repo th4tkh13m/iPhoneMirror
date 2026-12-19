@@ -48,8 +48,8 @@ std::int32_t fail(iPhoneMirror::Result result, std::wstring message) {
 // Reports a Linux export that has no implementation yet. The message names the
 // work package so a caller sees why rather than a bare error code.
 std::int32_t not_implemented(std::wstring_view feature, std::wstring_view work_package) {
-    last_error = std::wstring(feature) + L" 在 Linux 版尚未实现（" +
-        std::wstring(work_package) + L"）";
+    last_error = std::wstring(feature) + L" is not implemented on Linux yet (" +
+        std::wstring(work_package) + L")";
     return static_cast<std::int32_t>(
         iPhoneMirror::Result::CaptureBackendUnavailable);
 }
@@ -64,11 +64,11 @@ void copy_text(wchar_t (&destination)[Capacity], std::wstring_view source) {
 std::int32_t refresh_devices_locked(iPhoneMirror::DeviceInfo* devices,
     std::uint32_t* count, bool refresh_metadata) {
     if (!count) {
-        return fail(iPhoneMirror::Result::InvalidArgument, L"count 不能为空");
+        return fail(iPhoneMirror::Result::InvalidArgument, L"count must not be null");
     }
     std::scoped_lock lock(state_mutex);
     if (!initialized) {
-        return fail(iPhoneMirror::Result::NotInitialized, L"核心尚未初始化");
+        return fail(iPhoneMirror::Result::NotInitialized, L"Core is not initialized");
     }
     try {
         const auto records = device_manager.refresh(refresh_metadata);
@@ -80,7 +80,7 @@ std::int32_t refresh_devices_locked(iPhoneMirror::DeviceInfo* devices,
         }
         if (capacity < records.size()) {
             return fail(iPhoneMirror::Result::BufferTooSmall,
-                L"DeviceInfo 缓冲区容量不足");
+                L"The DeviceInfo buffer is too small");
         }
         for (std::size_t index = 0; index < records.size(); ++index) {
             const auto& record = records[index];
@@ -104,9 +104,9 @@ std::int32_t refresh_devices_locked(iPhoneMirror::DeviceInfo* devices,
         return static_cast<std::int32_t>(iPhoneMirror::Result::Ok);
     } catch (const std::exception& error) {
         return fail(iPhoneMirror::Result::InternalError,
-            L"枚举设备失败：" + iPhoneMirror::text::utf8_to_wide(error.what()));
+            L"Device enumeration failed: " + iPhoneMirror::text::utf8_to_wide(error.what()));
     } catch (...) {
-        return fail(iPhoneMirror::Result::InternalError, L"枚举设备时发生异常");
+        return fail(iPhoneMirror::Result::InternalError, L"An exception occurred while enumerating devices");
     }
 }
 
@@ -133,12 +133,12 @@ std::uint32_t IM_CALL im_api_version() { return iPhoneMirror::ApiVersion; }
 
 std::int32_t IM_CALL im_log_message(const wchar_t* message) {
     if (!message || !*message) {
-        return fail(iPhoneMirror::Result::InvalidArgument, L"日志消息不能为空");
+        return fail(iPhoneMirror::Result::InvalidArgument, L"The log message must not be empty");
     }
     constexpr std::size_t MaxLogMessage = 4096;
     std::wstring_view text(message);
     if (text.size() > MaxLogMessage) {
-        return fail(iPhoneMirror::Result::InvalidArgument, L"日志消息过长");
+        return fail(iPhoneMirror::Result::InvalidArgument, L"The log message is too long");
     }
     iPhoneMirror::logging::write(iPhoneMirror::text::wide_to_utf8(text));
     last_error.clear();
@@ -149,11 +149,11 @@ std::int32_t IM_CALL im_get_environment(iPhoneMirror::EnvironmentInfo* environme
     if (!environment ||
         environment->struct_size != sizeof(iPhoneMirror::EnvironmentInfo)) {
         return fail(iPhoneMirror::Result::InvalidArgument,
-            L"EnvironmentInfo 结构版本不匹配");
+            L"EnvironmentInfo structure version mismatch");
     }
     std::scoped_lock lock(state_mutex);
     if (!initialized) {
-        return fail(iPhoneMirror::Result::NotInitialized, L"核心尚未初始化");
+        return fail(iPhoneMirror::Result::NotInitialized, L"Core is not initialized");
     }
     try {
         const auto info = device_manager.environment();
@@ -173,7 +173,7 @@ std::int32_t IM_CALL im_get_environment(iPhoneMirror::EnvironmentInfo* environme
         last_error.clear();
         return static_cast<std::int32_t>(iPhoneMirror::Result::Ok);
     } catch (...) {
-        return fail(iPhoneMirror::Result::InternalError, L"读取驱动环境时发生异常");
+        return fail(iPhoneMirror::Result::InternalError, L"An exception occurred while reading the driver environment");
     }
 }
 
@@ -201,11 +201,11 @@ const wchar_t* IM_CALL im_last_error() { return last_error.c_str(); }
 // See docs/LINUX_PORT.md.
 std::int32_t IM_CALL start_capture_locked(const wchar_t* serial, bool play_audio) {
     if (serial == nullptr || *serial == L'\0')
-        return fail(iPhoneMirror::Result::InvalidArgument, L"serial 不能为空");
+        return fail(iPhoneMirror::Result::InvalidArgument, L"serial must not be null");
     std::scoped_lock lock(capture_mutex);
     if (capture_session) {
         return fail(iPhoneMirror::Result::SessionAlreadyExists,
-            L"已有采集会话在运行");
+            L"A capture session is already running");
     }
     try {
         auto session = std::make_unique<iPhoneMirror::capture::CaptureSession>(
@@ -236,7 +236,7 @@ std::int32_t IM_CALL im_start_capture_ex(const wchar_t* serial,
 // would be exactly the kind of false success this file refuses to report.
 std::int32_t IM_CALL im_start_capture_with_options(const wchar_t*,
     const iPhoneMirror::CaptureOptions*) {
-    return not_implemented(L"带选项的采集启动", L"P5b");
+    return not_implemented(L"Starting capture with options", L"P5b");
 }
 
 std::int32_t IM_CALL im_stop_capture() {
@@ -254,7 +254,7 @@ std::int32_t IM_CALL im_stop_capture() {
 std::int32_t IM_CALL im_get_capture_status(iPhoneMirror::CaptureStatus* status) {
     if (!status || status->struct_size != sizeof(iPhoneMirror::CaptureStatus)) {
         return fail(iPhoneMirror::Result::InvalidArgument,
-            L"CaptureStatus 结构版本不匹配");
+            L"CaptureStatus structure version mismatch");
     }
     status->api_version = iPhoneMirror::ApiVersion;
     std::scoped_lock lock(capture_mutex);
@@ -300,7 +300,7 @@ std::int32_t IM_CALL im_get_capture_status(iPhoneMirror::CaptureStatus* status) 
 
 std::int32_t IM_CALL im_get_latest_video_timestamp(std::int64_t* timestamp_100ns) {
     if (!timestamp_100ns) {
-        return fail(iPhoneMirror::Result::InvalidArgument, L"timestamp 不能为空");
+        return fail(iPhoneMirror::Result::InvalidArgument, L"timestamp must not be null");
     }
     std::scoped_lock lock(capture_mutex);
     *timestamp_100ns = capture_session
@@ -311,45 +311,45 @@ std::int32_t IM_CALL im_get_latest_video_timestamp(std::int64_t* timestamp_100ns
 
 std::int32_t IM_CALL im_copy_latest_video_frame(iPhoneMirror::VideoFrameInfo*,
     std::uint8_t*, std::uint32_t*) {
-    return not_implemented(L"视频帧拷贝", L"WP5");
+    return not_implemented(L"Video frame copy", L"WP5");
 }
 
 std::int32_t IM_CALL im_copy_latest_video_frame_scaled(
     iPhoneMirror::VideoFrameInfo*, std::uint8_t*, std::uint32_t*,
     std::uint32_t, std::uint32_t) {
-    return not_implemented(L"视频帧拷贝", L"WP5");
+    return not_implemented(L"Video frame copy", L"WP5");
 }
 
 // Preview hosting. Linux uses the exported-target model from decision D1
 // (libplacebo renders into an exportable image that Avalonia imports), so the
 // HWND-shaped entry points never gain a Linux implementation.
 std::int32_t IM_CALL im_attach_preview_window(void*) {
-    return not_implemented(L"HWND 预览宿主", L"Linux 改用导出面模型，见 D1");
+    return not_implemented(L"HWND preview host", L"Linux uses the exported-surface model instead; see D1");
 }
 
 void IM_CALL im_detach_preview_window() {}
 
 std::int32_t IM_CALL im_force_preview_refresh() {
-    return not_implemented(L"预览刷新", L"WP5");
+    return not_implemented(L"Preview refresh", L"WP5");
 }
 
 std::int32_t IM_CALL im_set_preview_corner_profile(float, float) {
-    return not_implemented(L"预览圆角裁剪", L"WP6");
+    return not_implemented(L"Preview corner clipping", L"WP6");
 }
 
 std::int32_t IM_CALL im_set_video_preferences(std::uint32_t, std::uint32_t,
     std::uint32_t) {
-    return not_implemented(L"视频渲染偏好", L"WP5");
+    return not_implemented(L"Video rendering preference", L"WP5");
 }
 
 std::int32_t IM_CALL im_set_image_adjustments(float, float, float, float) {
-    return not_implemented(L"图像调节", L"WP5");
+    return not_implemented(L"Image adjustment", L"WP5");
 }
 
 std::int32_t IM_CALL im_set_audio_enabled(std::int32_t enabled) {
     std::scoped_lock lock(capture_mutex);
     if (!capture_session)
-        return fail(iPhoneMirror::Result::DeviceNotFound, L"没有正在运行的采集会话");
+        return fail(iPhoneMirror::Result::DeviceNotFound, L"No capture session is running");
     capture_session->set_audio_enabled(enabled != 0);
     last_error.clear();
     return static_cast<std::int32_t>(iPhoneMirror::Result::Ok);
@@ -357,10 +357,10 @@ std::int32_t IM_CALL im_set_audio_enabled(std::int32_t enabled) {
 
 std::int32_t IM_CALL im_set_audio_volume(float volume) {
     if (!(volume >= 0.0F && volume <= 1.0F))
-        return fail(iPhoneMirror::Result::InvalidArgument, L"音量必须在 0 到 1 之间");
+        return fail(iPhoneMirror::Result::InvalidArgument, L"The volume must be between 0 and 1");
     std::scoped_lock lock(capture_mutex);
     if (!capture_session)
-        return fail(iPhoneMirror::Result::DeviceNotFound, L"没有正在运行的采集会话");
+        return fail(iPhoneMirror::Result::DeviceNotFound, L"No capture session is running");
     capture_session->set_audio_volume(volume);
     last_error.clear();
     return static_cast<std::int32_t>(iPhoneMirror::Result::Ok);
@@ -369,7 +369,7 @@ std::int32_t IM_CALL im_set_audio_volume(float volume) {
 std::int32_t IM_CALL im_is_libusb0_device_available(const wchar_t*,
     std::int32_t* available) {
     if (!available) {
-        return fail(iPhoneMirror::Result::InvalidArgument, L"available 不能为空");
+        return fail(iPhoneMirror::Result::InvalidArgument, L"available must not be null");
     }
     // libusb0 is the Windows libusb-win32 filter backend. It does not exist on
     // Linux, so the answer is a definite "no", not a failure.
@@ -383,105 +383,105 @@ std::int32_t IM_CALL im_is_libusb0_device_available(const wchar_t*,
 std::int32_t IM_CALL im_session_create(const wchar_t*,
     const iPhoneMirror::CaptureOptions*, iPhoneMirror::SessionHandle* handle) {
     if (handle) *handle = 0;
-    return not_implemented(L"有线采集会话", L"WP4/WP5");
+    return not_implemented(L"Wired capture session", L"WP4/WP5");
 }
 
 std::int32_t IM_CALL im_session_stop(iPhoneMirror::SessionHandle) {
-    return not_implemented(L"有线采集会话", L"WP4/WP5");
+    return not_implemented(L"Wired capture session", L"WP4/WP5");
 }
 
 void IM_CALL im_session_destroy(iPhoneMirror::SessionHandle) {}
 
 std::int32_t IM_CALL im_session_get_status(iPhoneMirror::SessionHandle,
     iPhoneMirror::CaptureStatus*) {
-    return not_implemented(L"会话状态查询", L"WP4/WP5");
+    return not_implemented(L"Session status query", L"WP4/WP5");
 }
 
 std::int32_t IM_CALL im_session_get_video_output_status(
     iPhoneMirror::SessionHandle, void*, iPhoneMirror::VideoOutputStatus*) {
-    return not_implemented(L"视频输出诊断", L"WP5");
+    return not_implemented(L"Video output diagnostics", L"WP5");
 }
 
 std::int32_t IM_CALL im_session_attach_preview(iPhoneMirror::SessionHandle, void*) {
-    return not_implemented(L"HWND 预览宿主", L"Linux 改用导出面模型，见 D1");
+    return not_implemented(L"HWND preview host", L"Linux uses the exported-surface model instead; see D1");
 }
 
 void IM_CALL im_session_detach_preview(iPhoneMirror::SessionHandle, void*) {}
 
 std::int32_t IM_CALL im_session_set_video_preferences(iPhoneMirror::SessionHandle,
     std::uint32_t, std::uint32_t, std::uint32_t) {
-    return not_implemented(L"视频渲染偏好", L"WP5");
+    return not_implemented(L"Video rendering preference", L"WP5");
 }
 
 std::int32_t IM_CALL im_session_set_image_adjustments(iPhoneMirror::SessionHandle,
     float, float, float, float) {
-    return not_implemented(L"图像调节", L"WP5");
+    return not_implemented(L"Image adjustment", L"WP5");
 }
 
 std::int32_t IM_CALL im_session_set_pipeline_preferences(
     iPhoneMirror::SessionHandle, std::uint32_t, std::uint32_t) {
-    return not_implemented(L"解码/色彩策略", L"WP5");
+    return not_implemented(L"Decode/colour policy", L"WP5");
 }
 
 std::int32_t IM_CALL im_session_set_audio_enabled(iPhoneMirror::SessionHandle,
     std::int32_t) {
-    return not_implemented(L"音频开关", L"WP5");
+    return not_implemented(L"Audio toggle", L"WP5");
 }
 
 std::int32_t IM_CALL im_session_set_audio_volume(iPhoneMirror::SessionHandle, float) {
-    return not_implemented(L"音量设置", L"WP5");
+    return not_implemented(L"Volume setting", L"WP5");
 }
 
 std::int32_t IM_CALL im_session_set_corner_profile(iPhoneMirror::SessionHandle,
     float, float) {
-    return not_implemented(L"预览圆角裁剪", L"WP6");
+    return not_implemented(L"Preview corner clipping", L"WP6");
 }
 
 std::int32_t IM_CALL im_session_get_latest_video_timestamp(
     iPhoneMirror::SessionHandle, std::int64_t*) {
-    return not_implemented(L"会话视频时间戳", L"WP5");
+    return not_implemented(L"Session video timestamp", L"WP5");
 }
 
 std::int32_t IM_CALL im_session_copy_latest_video_frame(iPhoneMirror::SessionHandle,
     iPhoneMirror::VideoFrameInfo*, std::uint8_t*, std::uint32_t*,
     std::uint32_t, std::uint32_t) {
-    return not_implemented(L"视频帧拷贝", L"WP5");
+    return not_implemented(L"Video frame copy", L"WP5");
 }
 
 std::int32_t IM_CALL im_session_copy_latest_video_frame_nv12(
     iPhoneMirror::SessionHandle, iPhoneMirror::VideoFrameInfo*, std::uint8_t*,
     std::uint32_t*, std::uint32_t, std::uint32_t) {
-    return not_implemented(L"NV12 帧拷贝", L"WP5");
+    return not_implemented(L"NV12 frame copy", L"WP5");
 }
 
 std::int32_t IM_CALL im_session_copy_next_audio_packet(iPhoneMirror::SessionHandle,
     std::uint64_t, iPhoneMirror::AudioPacketInfo*, std::uint8_t*, std::uint32_t*) {
-    return not_implemented(L"PCM 包拷贝", L"WP5");
+    return not_implemented(L"PCM packet copy", L"WP5");
 }
 
 std::int32_t IM_CALL im_session_force_preview_refresh(iPhoneMirror::SessionHandle) {
-    return not_implemented(L"预览刷新", L"WP5");
+    return not_implemented(L"Preview refresh", L"WP5");
 }
 
 std::int32_t IM_CALL im_session_set_window_corner_profile(
     iPhoneMirror::SessionHandle, void*, float, float) {
-    return not_implemented(L"预览圆角裁剪", L"WP6");
+    return not_implemented(L"Preview corner clipping", L"WP6");
 }
 
 std::int32_t IM_CALL im_session_set_window_rotation(iPhoneMirror::SessionHandle,
     void*, std::int32_t) {
-    return not_implemented(L"预览旋转", L"WP6");
+    return not_implemented(L"Preview rotation", L"WP6");
 }
 
 // AirPlay receiver. The Linux receiver is built from UxPlay sources rather than
 // the vendored AirPlayServer runtime, which is a separate work package.
 std::int32_t IM_CALL im_wireless_receiver_start(const wchar_t*, const wchar_t*) {
-    return not_implemented(L"AirPlay 接收端", L"WP6 之后的 P6");
+    return not_implemented(L"AirPlay receiver", L"P6, after WP6");
 }
 
 std::int32_t IM_CALL im_wireless_receiver_start_ex(const wchar_t*, const wchar_t*,
     std::uint32_t, std::uint32_t, std::uint32_t) {
-    return not_implemented(L"AirPlay 接收端", L"WP6 之后的 P6");
+    return not_implemented(L"AirPlay receiver", L"P6, after WP6");
 }
 
 void IM_CALL im_wireless_receiver_stop() {}
@@ -498,7 +498,7 @@ std::int32_t IM_CALL im_refresh_wireless_devices(iPhoneMirror::DeviceInfo*,
     std::uint32_t* count) {
     // No receiver can be running, so an empty list is the correct answer.
     if (!count) {
-        return fail(iPhoneMirror::Result::InvalidArgument, L"count 不能为空");
+        return fail(iPhoneMirror::Result::InvalidArgument, L"count must not be null");
     }
     *count = 0;
     last_error.clear();
@@ -508,11 +508,11 @@ std::int32_t IM_CALL im_refresh_wireless_devices(iPhoneMirror::DeviceInfo*,
 std::int32_t IM_CALL im_wireless_session_create(const wchar_t*,
     const iPhoneMirror::CaptureOptions*, iPhoneMirror::SessionHandle* handle) {
     if (handle) *handle = 0;
-    return not_implemented(L"AirPlay 采集会话", L"WP6 之后的 P6");
+    return not_implemented(L"AirPlay capture session", L"P6, after WP6");
 }
 
 std::int32_t IM_CALL im_media_cast_receiver_start(const wchar_t*, const wchar_t*) {
-    return not_implemented(L"URL 视频接收端", L"WP6 之后的 P6");
+    return not_implemented(L"URL video receiver", L"P6, after WP6");
 }
 
 void IM_CALL im_media_cast_receiver_stop() {}
@@ -526,25 +526,25 @@ std::int32_t IM_CALL im_media_cast_receiver_get_status(std::int32_t* running,
 }
 
 std::int32_t IM_CALL im_media_cast_get_request(iPhoneMirror::MediaCastRequest*) {
-    return not_implemented(L"URL 视频请求", L"WP6 之后的 P6");
+    return not_implemented(L"URL video request", L"P6, after WP6");
 }
 
 std::int32_t IM_CALL im_media_cast_set_playback_state(std::uint64_t, double,
     double, double) {
-    return not_implemented(L"URL 视频播放状态", L"WP6 之后的 P6");
+    return not_implemented(L"URL video playback state", L"P6, after WP6");
 }
 
 std::int32_t IM_CALL im_media_cast_request_stop() {
-    return not_implemented(L"URL 视频停止", L"WP6 之后的 P6");
+    return not_implemented(L"URL video stop", L"P6, after WP6");
 }
 
 std::int32_t IM_CALL im_linux_reset_device(const wchar_t* serial) {
     if (serial == nullptr || *serial == L'\0')
-        return fail(iPhoneMirror::Result::InvalidArgument, L"serial 不能为空");
+        return fail(iPhoneMirror::Result::InvalidArgument, L"serial must not be null");
     std::scoped_lock lock(capture_mutex);
     if (capture_session) {
         return fail(iPhoneMirror::Result::SessionAlreadyExists,
-            L"已有采集会话在运行");
+            L"A capture session is already running");
     }
     try {
         iPhoneMirror::transport::AppleUsbIdentity identity;
@@ -552,7 +552,7 @@ std::int32_t IM_CALL im_linux_reset_device(const wchar_t* serial) {
         iPhoneMirror::transport::QtUsbContext context(false);
         const auto target = context.find_apple_device(identity, false);
         if (!target)
-            return fail(iPhoneMirror::Result::DeviceNotFound, L"未找到设备");
+            return fail(iPhoneMirror::Result::DeviceNotFound, L"Device not found");
 
         libusb_device** devices{};
         const auto count = libusb_get_device_list(context.native(), &devices);
@@ -575,7 +575,7 @@ std::int32_t IM_CALL im_linux_reset_device(const wchar_t* serial) {
         // NOT_FOUND means the device re-enumerated, which is the point.
         if (result != LIBUSB_SUCCESS && result != LIBUSB_ERROR_NOT_FOUND) {
             return fail(iPhoneMirror::Result::TransportUnavailable,
-                L"USB 设备复位失败");
+                L"USB device reset failed");
         }
         last_error.clear();
         return static_cast<std::int32_t>(iPhoneMirror::Result::Ok);

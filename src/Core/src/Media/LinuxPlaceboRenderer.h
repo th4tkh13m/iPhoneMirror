@@ -28,7 +28,10 @@ struct ExportedSurface {
     bool valid{};
     int memory_fd{-1};
     // Signalled by the renderer when a frame is finished; the importer waits on
-    // it before sampling.
+    // it before sampling. Both semaphore descriptors are -1 when the driver
+    // cannot export semaphores: the renderer then returns only once the frame
+    // is finished, and the importer must finish with the image before the next
+    // present.
     int render_completed_fd{-1};
     // Signalled by the importer when it is done; the renderer waits on it before
     // touching the image again.
